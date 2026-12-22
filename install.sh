@@ -41,6 +41,16 @@ CURRENT_QDISC=$(sysctl net.core.default_qdisc | awk '{print $3}')
 SYSCTL_CONF="/etc/sysctl.d/99-joeyblog.conf"
 # 模块自动加载配置文件路径
 MODULES_CONF="/etc/modules-load.d/joeyblog-qdisc.conf"
+MODULES_NET_CONF="/etc/modules-load.d/99-joeyblog-net.conf"
+MODPROBE_CONNTRACK_CONF="/etc/modprobe.d/99-joeyblog-conntrack.conf"
+ETC_SYSCTL_CONF="/etc/sysctl.conf"
+GRUB_DEFAULT_FILE="/etc/default/grub"
+GRUB_CFG_FILE=""
+PROC_MEMINFO_FILE="/proc/meminfo"
+PROC_SNMP_FILE="/proc/net/snmp"
+PROC_CONNTRACK_COUNT_FILE="/proc/sys/net/netfilter/nf_conntrack_count"
+PROC_CONNTRACK_MAX_FILE="/proc/sys/net/netfilter/nf_conntrack_max"
+SYS_CONNTRACK_HASHSIZE_FILE="/sys/module/nf_conntrack/parameters/hashsize"
 # IPv6 开关使用独立文件，恢复时不改用户自己的 sysctl 配置
 IPV6_CONF="/etc/sysctl.d/99-joeyblog-ipv6.conf"
 IPV6_PROC_DIR="/proc/sys/net/ipv6/conf"
@@ -53,7 +63,7 @@ CPUINFO_FILE="/proc/cpuinfo"
 # 安全加固配置（Dirty Frag 风险面收敛）
 SECURITY_MODPROBE_CONF="/etc/modprobe.d/99-joeyblog-security.conf"
 # 脚本远程入口和本地快捷命令
-INSTALL_SCRIPT_URL="https://raw.githubusercontent.com/byJoey/Actions-bbr-v3/main/install.sh"
+INSTALL_SCRIPT_URL="https://raw.githubusercontent.com/scssw/Actions-bbr-v3/main/install.sh"
 QUICK_COMMAND_PATH="/usr/local/bin/b"
 # 可选：提升 GitHub API 限额（支持 GITHUB_TOKEN / GH_TOKEN）
 GITHUB_API_TOKEN="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
@@ -303,6 +313,8 @@ clean_sysctl_conf() {
 # 函数：清理智能带宽优化配置
 clean_smart_tuning_conf() {
     sudo touch "$SYSCTL_CONF"
+    sudo sed -i '/net.core.rmem_default/d' "$SYSCTL_CONF"
+    sudo sed -i '/net.core.wmem_default/d' "$SYSCTL_CONF"
     sudo sed -i '/net.core.rmem_max/d' "$SYSCTL_CONF"
     sudo sed -i '/net.core.wmem_max/d' "$SYSCTL_CONF"
     sudo sed -i '/net.core.optmem_max/d' "$SYSCTL_CONF"
@@ -320,6 +332,28 @@ clean_smart_tuning_conf() {
     sudo sed -i '/net.ipv4.tcp_window_scaling/d' "$SYSCTL_CONF"
     sudo sed -i '/net.ipv4.tcp_moderate_rcvbuf/d' "$SYSCTL_CONF"
     sudo sed -i '/net.ipv4.tcp_ecn/d' "$SYSCTL_CONF"
+    sudo sed -i '/net.ipv4.tcp_sack/d' "$SYSCTL_CONF"
+    sudo sed -i '/net.ipv4.tcp_dsack/d' "$SYSCTL_CONF"
+    sudo sed -i '/net.ipv4.tcp_tw_reuse/d' "$SYSCTL_CONF"
+    sudo sed -i '/net.ipv4.tcp_fin_timeout/d' "$SYSCTL_CONF"
+    sudo sed -i '/net.ipv4.tcp_keepalive_time/d' "$SYSCTL_CONF"
+    sudo sed -i '/net.ipv4.tcp_keepalive_intvl/d' "$SYSCTL_CONF"
+    sudo sed -i '/net.ipv4.tcp_keepalive_probes/d' "$SYSCTL_CONF"
+    sudo sed -i '/net.ipv4.tcp_syn_retries/d' "$SYSCTL_CONF"
+    sudo sed -i '/net.ipv4.tcp_synack_retries/d' "$SYSCTL_CONF"
+    sudo sed -i '/net.ipv4.tcp_retries2/d' "$SYSCTL_CONF"
+    sudo sed -i '/net.ipv4.tcp_syncookies/d' "$SYSCTL_CONF"
+    sudo sed -i '/net.ipv4.tcp_max_syn_backlog/d' "$SYSCTL_CONF"
+    sudo sed -i '/net.ipv4.ip_local_port_range/d' "$SYSCTL_CONF"
+    sudo sed -i '/fs.file-max/d' "$SYSCTL_CONF"
+    sudo sed -i '/net.netfilter.nf_conntrack_max/d' "$SYSCTL_CONF"
+    sudo sed -i '/net.netfilter.nf_conntrack_tcp_timeout_established/d' "$SYSCTL_CONF"
+    sudo sed -i '/net.netfilter.nf_conntrack_tcp_timeout_time_wait/d' "$SYSCTL_CONF"
+    sudo sed -i '/net.netfilter.nf_conntrack_tcp_timeout_close_wait/d' "$SYSCTL_CONF"
+    sudo sed -i '/net.netfilter.nf_conntrack_tcp_timeout_fin_wait/d' "$SYSCTL_CONF"
+    sudo sed -i '/net.netfilter.nf_conntrack_udp_timeout/d' "$SYSCTL_CONF"
+    sudo sed -i '/^# High-loss line tuning by Actions-bbr-v3/d' "$SYSCTL_CONF"
+    sudo sed -i '/net.netfilter.nf_conntrack_udp_timeout_stream/d' "$SYSCTL_CONF"
 }
 
 # 函数：清理亚太线路调优配置
@@ -854,12 +888,12 @@ clear_network_optimizations() {
     echo -e "\033[36m正在清空本脚本写入的网络优化配置...\033[0m"
     clean_sysctl_conf
     clean_smart_tuning_conf
-    sudo rm -f "$MODULES_CONF"
+    sudo rm -f "$MODULES_CONF" "$MODULES_NET_CONF" "$MODPROBE_CONNTRACK_CONF"
     sudo sysctl --system > /dev/null 2>&1 || true
 
     echo -e "\033[1;32m✔ 已清空网络优化持久配置\033[0m"
-    echo -e "\033[36m  已清理：$SYSCTL_CONF 中的 BBR/qdisc/TCP buffer 参数\033[0m"
-    echo -e "\033[36m  已删除：$MODULES_CONF\033[0m"
+    echo -e "\033[36m  已清理：$SYSCTL_CONF 中的 BBR/qdisc/TCP buffer/conntrack 参数\033[0m"
+    echo -e "\033[36m  已删除：$MODULES_CONF、$MODULES_NET_CONF、$MODPROBE_CONNTRACK_CONF\033[0m"
     echo -e "\033[33m  当前运行态参数可能要到重启后完全恢复为系统默认值。\033[0m"
 }
 
@@ -1535,6 +1569,758 @@ install_specific_version() {
     download_and_install_release "$RELEASE_DATA" "$SELECTED_TAG"
 }
 
+# ==============================================================================
+# 菜单 15：检测当前 BBR 版本（v1/v2/v3）并安装或切换回原版 BBR v1
+# ==============================================================================
+
+# 函数：检测当前系统运行的 BBR 版本（v1 / v2 / v3 / bbrplus / none）
+detect_bbr_version() {
+    local kernel_rel cur_algo avail_algos mod_ver ss_bbr_sample
+    kernel_rel=$(uname -r 2>/dev/null || true)
+    cur_algo=$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null || true)
+    avail_algos=$(sysctl -n net.ipv4.tcp_available_congestion_control 2>/dev/null || true)
+    mod_ver=$(modinfo tcp_bbr 2>/dev/null | awk '/^version:/ {print $2; exit}')
+
+    DETECTED_BBR_MAJOR="none"
+    DETECTED_BBR_LABEL="未检测到 BBR"
+    DETECTED_BBR_REASON="未找到 tcp_bbr 模块或可用算法"
+
+    if [[ "$mod_ver" =~ ^3(\.|$) ]]; then
+        DETECTED_BBR_MAJOR="3"
+        DETECTED_BBR_LABEL="BBR v3"
+        DETECTED_BBR_REASON="modinfo tcp_bbr version=$mod_ver"
+        return 0
+    elif [[ "$mod_ver" =~ ^2(\.|$) ]]; then
+        DETECTED_BBR_MAJOR="2"
+        DETECTED_BBR_LABEL="BBR v2"
+        DETECTED_BBR_REASON="modinfo tcp_bbr version=$mod_ver"
+        return 0
+    elif [[ "$mod_ver" =~ ^1(\.|$) ]]; then
+        DETECTED_BBR_MAJOR="1"
+        DETECTED_BBR_LABEL="BBR v1"
+        DETECTED_BBR_REASON="modinfo tcp_bbr version=$mod_ver"
+        return 0
+    fi
+
+    if [[ "$cur_algo" == "bbr2" ]] || [[ " $avail_algos " == *" bbr2 "* && "$cur_algo" != "bbr" ]]; then
+        DETECTED_BBR_MAJOR="2"
+        DETECTED_BBR_LABEL="BBR v2"
+        DETECTED_BBR_REASON="内核可用/启用 bbr2 算法"
+        return 0
+    fi
+
+    if [[ "$cur_algo" == "bbrplus" ]] || [[ "$kernel_rel" =~ [Bb][Bb][Rr][Pp][Ll][Uu][Ss] ]]; then
+        DETECTED_BBR_MAJOR="bbrplus"
+        DETECTED_BBR_LABEL="BBRplus（BBR v1 魔改）"
+        DETECTED_BBR_REASON="内核/算法标识 bbrplus"
+        return 0
+    fi
+
+    if [[ "$kernel_rel" =~ (joeyblog-bbrv3|bbrv3|bbr3) ]]; then
+        DETECTED_BBR_MAJOR="3"
+        DETECTED_BBR_LABEL="BBR v3"
+        DETECTED_BBR_REASON="内核版本名匹配 ($kernel_rel)"
+        return 0
+    fi
+
+    if [[ "$kernel_rel" =~ (bbrv2|bbr2) ]]; then
+        DETECTED_BBR_MAJOR="2"
+        DETECTED_BBR_LABEL="BBR v2"
+        DETECTED_BBR_REASON="内核版本名匹配 ($kernel_rel)"
+        return 0
+    fi
+
+    if [[ "$cur_algo" == "bbr" ]] && command -v ss >/dev/null 2>&1; then
+        ss_bbr_sample=$(ss -tin state established 2>/dev/null | grep -m 5 'bbr:' || true)
+        if printf '%s\n' "$ss_bbr_sample" | grep -q 'pacing_gain:2\.77'; then
+            DETECTED_BBR_MAJOR="3"
+            DETECTED_BBR_LABEL="BBR v3（或 v2）"
+            DETECTED_BBR_REASON="ss 连接实测 pacing_gain=2.77"
+            return 0
+        elif printf '%s\n' "$ss_bbr_sample" | grep -q 'pacing_gain:2\.88'; then
+            DETECTED_BBR_MAJOR="1"
+            DETECTED_BBR_LABEL="BBR v1"
+            DETECTED_BBR_REASON="ss 连接实测 pacing_gain=2.88672"
+            return 0
+        fi
+    fi
+
+    if [[ "$cur_algo" == "bbr" ]] || [[ " $avail_algos " == *" bbr "* ]] || modinfo tcp_bbr >/dev/null 2>&1; then
+        DETECTED_BBR_MAJOR="1"
+        DETECTED_BBR_LABEL="BBR v1（发行版原生）"
+        DETECTED_BBR_REASON="发行版标准内核原生 tcp_bbr（无 v2/v3 补丁标识）"
+        return 0
+    fi
+}
+
+# 函数：扫描已安装的发行版原版 BBR v1 内核（需同时具备 vmlinuz 和 initrd）
+find_stock_bbr1_kernels() {
+    local vmlinuz rel
+    local candidates=()
+
+    for vmlinuz in "$BOOT_DIR"/vmlinuz-*; do
+        [[ -s "$vmlinuz" ]] || continue
+        rel="${vmlinuz##*/vmlinuz-}"
+        if [[ "$rel" =~ (joeyblog|bbrv3|bbrv2|bbr2|bbr3|bbrplus|xanmod|liquorix) ]]; then
+            continue
+        fi
+        if [[ -s "$BOOT_DIR/initrd.img-$rel" ]]; then
+            candidates+=("$rel")
+        fi
+    done
+
+    if [[ ${#candidates[@]} -gt 0 ]]; then
+        printf '%s\n' "${candidates[@]}" | sort -Vr
+    fi
+}
+
+# 函数：从 grub.cfg 提取指定内核对应的精确 menuentry ID（支持 submenu 嵌套）
+find_grub_entry_id_for_kernel() {
+    local target_rel="$1"
+    local grub_cfg="${GRUB_CFG_FILE:-$BOOT_DIR/grub/grub.cfg}"
+
+    [[ -r "$grub_cfg" ]] || return 1
+
+    awk -v rel="$target_rel" '
+        function extract_last_sq(str,    n, arr) {
+            n = split(str, arr, "\x27")
+            if (n >= 3) return arr[n - 1]
+            return ""
+        }
+        /^[[:space:]]*submenu[[:space:]]+\x27/ {
+            sub_id = extract_last_sq($0)
+            in_sub = 1
+            next
+        }
+        /^\}[[:space:]]*$/ {
+            if (in_sub) {
+                in_sub = 0
+                sub_id = ""
+            }
+            next
+        }
+        /^[[:space:]]*menuentry[[:space:]]+\x27/ {
+            if ($0 ~ /recovery mode/) next
+            if (index($0, "Linux " rel "\x27") > 0 || index($0, "Linux " rel " ") > 0) {
+                entry_id = extract_last_sq($0)
+                if (entry_id != "") {
+                    if (in_sub && sub_id != "") {
+                        print sub_id ">" entry_id
+                    } else {
+                        print entry_id
+                    }
+                    found = 1
+                    exit 0
+                }
+            }
+        }
+        END { if (!found) exit 1 }
+    ' "$grub_cfg"
+}
+
+# 函数：安全切换 GRUB 默认启动项到目标内核（失败自动回滚）
+switch_grub_to_kernel() {
+    local target_rel="$1"
+    local grub_cfg="${GRUB_CFG_FILE:-$BOOT_DIR/grub/grub.cfg}"
+    local entry_id="" backup_dir=""
+
+    if [[ ! -f "$GRUB_DEFAULT_FILE" ]]; then
+        echo -e "\033[31m未找到 $GRUB_DEFAULT_FILE，无法自动切换 GRUB 默认内核。\033[0m"
+        return 1
+    fi
+    if ! command -v update-grub >/dev/null 2>&1; then
+        echo -e "\033[31m未找到 update-grub，当前系统可能不使用 GRUB 引导，已中止切换。\033[0m"
+        return 1
+    fi
+
+    entry_id=$(find_grub_entry_id_for_kernel "$target_rel" || true)
+    if [[ -z "$entry_id" ]]; then
+        sudo update-grub >/dev/null 2>&1 || true
+        entry_id=$(find_grub_entry_id_for_kernel "$target_rel" || true)
+    fi
+    if [[ -z "$entry_id" ]]; then
+        echo -e "\033[31m在 $grub_cfg 中未找到内核 $target_rel 的启动项，已停止修改。\033[0m"
+        return 1
+    fi
+
+    sudo mkdir -p "$BOOT_BACKUP_DIR" || return 1
+    backup_dir=$(sudo mktemp -d "$BOOT_BACKUP_DIR/bbr1-switch.XXXXXX") || return 1
+    backup_bootloader_state "$backup_dir" || return 1
+    sudo cp -p "$GRUB_DEFAULT_FILE" "$backup_dir/grub.default" || return 1
+
+    if grep -q '^GRUB_DEFAULT=' "$GRUB_DEFAULT_FILE"; then
+        sudo sed -i "s|^GRUB_DEFAULT=.*|GRUB_DEFAULT=\"${entry_id}\"|" "$GRUB_DEFAULT_FILE"
+    else
+        echo "GRUB_DEFAULT=\"${entry_id}\"" | sudo tee -a "$GRUB_DEFAULT_FILE" >/dev/null
+    fi
+
+    if sudo update-grub; then
+        echo -e "\033[1;32m✔ GRUB 默认启动项已切换至：$target_rel\033[0m"
+        echo -e "\033[36m  引导配置快照：$backup_dir（原内核已保留，可随时切回）\033[0m"
+        return 0
+    else
+        echo -e "\033[31m✘ update-grub 失败，正在恢复原有 GRUB 配置...\033[0m"
+        sudo cp -p "$backup_dir/grub.default" "$GRUB_DEFAULT_FILE" 2>/dev/null || true
+        restore_bootloader_state "$backup_dir" || true
+        return 1
+    fi
+}
+
+# 函数：确保开机加载基础网络模块（tcp_bbr 与可选的 nf_conntrack）
+persist_bbr_boot_modules() {
+    local include_conntrack="${1:-0}"
+    {
+        echo "# Managed by Actions-bbr-v3"
+        echo "tcp_bbr"
+        if [[ "$include_conntrack" == "1" ]]; then
+            echo "nf_conntrack"
+        fi
+    } | sudo tee "$MODULES_NET_CONF" >/dev/null
+}
+
+# 函数：检测当前默认出口网卡是否正在使用 HTB 流控（避免破坏端口限速队列）
+interface_uses_htb_qdisc() {
+    local iface="$1"
+    command -v tc >/dev/null 2>&1 || return 1
+    tc qdisc show dev "$iface" 2>/dev/null | grep -q 'qdisc htb '
+}
+
+# 函数：安装或切换到原版 BBR v1
+install_or_switch_bbr1() {
+    local cur_kernel cur_algo cur_qdisc stock_list stock_arr=()
+    local choice selected_rel idx pkg_name distro_id="" reboot_now=""
+
+    detect_bbr_version
+    cur_kernel=$(uname -r 2>/dev/null || echo "未知")
+    cur_algo=$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null || echo "未知")
+    cur_qdisc=$(sysctl -n net.core.default_qdisc 2>/dev/null || echo "未知")
+
+    print_separator
+    echo -e "\033[1;36m【当前 BBR 版本检测结果】\033[0m"
+    echo -e "\033[36m  当前运行内核：\033[1;32m$cur_kernel\033[0m"
+    echo -e "\033[36m  检测 BBR 版本：\033[1;33m$DETECTED_BBR_LABEL\033[0m"
+    echo -e "\033[36m  判定依据：    \033[0m$DETECTED_BBR_REASON"
+    echo -e "\033[36m  当前拥塞控制：\033[1;32m$cur_algo\033[0m  |  默认队列：\033[1;32m$cur_qdisc\033[0m"
+    print_separator
+
+    if [[ "$DETECTED_BBR_MAJOR" == "1" ]]; then
+        echo -e "\033[1;32m✔ 当前运行的已经是原版 BBR v1 内核，无需更换内核！\033[0m"
+        if [[ "$cur_algo" != "bbr" || "$cur_qdisc" != "fq" ]]; then
+            echo -e "\033[33m检测到当前尚未完全启用 bbr + fq，正在为您启用并持久化...\033[0m"
+            sudo modprobe tcp_bbr 2>/dev/null || true
+            load_qdisc_module "fq" || true
+            sudo sysctl -w net.core.default_qdisc="fq" >/dev/null 2>&1 || true
+            sudo sysctl -w net.ipv4.tcp_congestion_control="bbr" >/dev/null 2>&1 || true
+            clean_sysctl_conf
+            {
+                echo "net.core.default_qdisc = fq"
+                echo "net.ipv4.tcp_congestion_control = bbr"
+            } | sudo tee -a "$SYSCTL_CONF" >/dev/null
+            persist_bbr_boot_modules 0
+            local iface
+            while IFS= read -r iface; do
+                [[ -z "$iface" ]] && continue
+                if interface_uses_htb_qdisc "$iface"; then
+                    echo -e "\033[33m⚠ 网卡 $iface 当前挂有 HTB 限速队列，已保留原队列不强行覆盖。\033[0m"
+                else
+                    sudo tc qdisc replace dev "$iface" root fq 2>/dev/null && \
+                        echo -e "\033[1;32m✔ 当前网卡 $iface 已切换为 fq\033[0m" || true
+                fi
+            done < <(get_default_route_interfaces)
+            echo -e "\033[1;32m✔ BBR v1 + FQ 已生效并持久化到 $SYSCTL_CONF\033[0m"
+        else
+            echo -e "\033[36m提示：当前已处于 BBR v1 + fq 状态；如果丢包高导致速度偏慢，可直接运行菜单 16/17 体检与调优。\033[0m"
+        fi
+        return 0
+    fi
+
+    echo -e "\033[33m说明：BBR v2/v3 引入了丢包退避机制（丢包 >2% 会压低窗口），在晚高峰高丢包线路（如电信 163）\033[0m"
+    echo -e "\033[33m下容易出现下载偏慢；切回发行版原版 BBR v1 内核通常更抗丢包，且会保留现有内核便于随时回退。\033[0m"
+
+    stock_list=$(find_stock_bbr1_kernels)
+    if [[ -n "$stock_list" ]]; then
+        while IFS= read -r rel; do
+            [[ -n "$rel" ]] && stock_arr+=("$rel")
+        done <<< "$stock_list"
+
+        echo -e "\033[36m检测到本机已安装以下发行版原版 BBR v1 内核：\033[0m"
+        for idx in "${!stock_arr[@]}"; do
+            echo -e "\033[33m $((idx+1)). ${stock_arr[$idx]}\033[0m"
+        done
+        echo -n -e "\033[36m请选择要切换的内核编号 (1-${#stock_arr[@]}，默认 1，输入 q 取消): \033[0m"
+        read -r choice
+        [[ "$choice" == "q" || "$choice" == "Q" ]] && { echo -e "\033[33m已取消切换。\033[0m"; return 0; }
+        choice="${choice:-1}"
+        if ! [[ "$choice" =~ ^[0-9]+$ ]] || (( choice < 1 || choice > ${#stock_arr[@]} )); then
+            echo -e "\033[31m输入无效编号，取消操作。\033[0m"
+            return 1
+        fi
+        selected_rel="${stock_arr[$((choice-1))]}"
+    else
+        echo -e "\033[33m本机 /boot 中未发现可用的发行版原版内核，需要通过 apt 安装官方默认内核。\033[0m"
+        if [[ -r /etc/os-release ]]; then
+            # shellcheck disable=SC1091
+            distro_id=$(. /etc/os-release && echo "${ID:-}")
+        fi
+        if [[ "$distro_id" == "ubuntu" ]]; then
+            pkg_name="linux-image-generic"
+        else
+            if [[ "$ARCH" == "aarch64" ]]; then
+                pkg_name="linux-image-arm64"
+            else
+                pkg_name="linux-image-amd64"
+            fi
+        fi
+        echo -n -e "\033[36m是否安装发行版官方内核包 $pkg_name（保留现有内核不卸载）？(y/n): \033[0m"
+        read -r choice
+        if [[ "$choice" != "y" && "$choice" != "Y" ]]; then
+            echo -e "\033[33m已取消安装。\033[0m"
+            return 0
+        fi
+        echo -e "\033[36m正在安装 $pkg_name，请稍候...\033[0m"
+        sudo apt-get update && sudo apt-get install -y "$pkg_name" || {
+            echo -e "\033[31m✘ 安装 $pkg_name 失败，请检查 apt 源或磁盘空间。\033[0m"
+            return 1
+        }
+        selected_rel=$(find_stock_bbr1_kernels | head -n 1)
+        if [[ -z "$selected_rel" ]]; then
+            echo -e "\033[31m✘ 安装后仍未在 $BOOT_DIR 中发现可用的原版内核，请手动检查 /boot。\033[0m"
+            return 1
+        fi
+    fi
+
+    echo -e "\033[36m准备将默认启动内核切换至：\033[1;32m$selected_rel\033[0m"
+    switch_grub_to_kernel "$selected_rel" || return 1
+
+    clean_sysctl_conf
+    {
+        echo "net.core.default_qdisc = fq"
+        echo "net.ipv4.tcp_congestion_control = bbr"
+    } | sudo tee -a "$SYSCTL_CONF" >/dev/null
+    persist_bbr_boot_modules 1
+    echo -e "\033[1;32m✔ 已写入开机自动加载 tcp_bbr 及 BBR + FQ 配置（$SYSCTL_CONF）\033[0m"
+
+    echo -n -e "\033[33m需要重启系统以切换到原版 BBR v1 内核（$selected_rel）。是否立即重启？(y/n): \033[0m"
+    read -r reboot_now
+    if [[ "$reboot_now" == "y" || "$reboot_now" == "Y" ]]; then
+        echo -e "\033[36m系统即将重启...\033[0m"
+        sudo reboot
+    else
+        echo -e "\033[33m操作已完成。请稍后执行 sudo reboot 生效，重启后可再次运行菜单 15 确认。\033[0m"
+    fi
+}
+
+# ==============================================================================
+# 菜单 16：检查当前主机网络状况（全面体检并输出编号优化建议）
+# ==============================================================================
+
+# 函数：检测 /etc/sysctl.conf 是否包含会覆盖 sysctl.d 的冲突网络参数
+find_sysctl_conf_conflicts() {
+    [[ -r "$ETC_SYSCTL_CONF" ]] || return 0
+    grep -nE '^[[:space:]]*(net\.core\.(rmem|wmem|default_qdisc|somaxconn|netdev_max_backlog)|net\.ipv4\.(tcp_rmem|tcp_wmem|tcp_congestion_control|tcp_slow_start_after_idle|tcp_mtu_probing|tcp_syn_retries|tcp_synack_retries|tcp_notsent_lowat)|net\.netfilter\.nf_conntrack_)' "$ETC_SYSCTL_CONF" 2>/dev/null || true
+}
+
+# 函数：根据内存大小（MB）计算安全的缓冲区与 conntrack 档位参数
+get_high_loss_profile_params() {
+    local mem_mb="$1"
+    if ! [[ "$mem_mb" =~ ^[0-9]+$ ]] || (( mem_mb <= 0 )); then
+        mem_mb=1024
+    fi
+
+    if (( mem_mb <= 640 )); then
+        HL_TIER_NAME="小内存档（<=512MB RAM，防 OOM）"
+        HL_BUF_MAX_MB=16
+        HL_BUF_MAX_BYTES=16777216
+        HL_OPTMEM_BYTES=2097152
+        HL_SOMAXCONN=8192
+        HL_NETDEV_BACKLOG=16384
+        HL_SYN_BACKLOG=16384
+        HL_FILE_MAX=512000
+        HL_CONNTRACK_MAX=65536
+        HL_CONNTRACK_HASHSIZE=16384
+    elif (( mem_mb <= 1536 )); then
+        HL_TIER_NAME="中内存档（1GB RAM，均衡抗丢包）"
+        HL_BUF_MAX_MB=32
+        HL_BUF_MAX_BYTES=33554432
+        HL_OPTMEM_BYTES=4194304
+        HL_SOMAXCONN=32768
+        HL_NETDEV_BACKLOG=32768
+        HL_SYN_BACKLOG=32768
+        HL_FILE_MAX=1048576
+        HL_CONNTRACK_MAX=65536
+        HL_CONNTRACK_HASHSIZE=16384
+    else
+        HL_TIER_NAME="大内存档（>=2GB RAM，高并发高吞吐）"
+        HL_BUF_MAX_MB=64
+        HL_BUF_MAX_BYTES=67108864
+        HL_OPTMEM_BYTES=8388608
+        HL_SOMAXCONN=65535
+        HL_NETDEV_BACKLOG=65536
+        HL_SYN_BACKLOG=65536
+        HL_FILE_MAX=1048576
+        HL_CONNTRACK_MAX=131072
+        HL_CONNTRACK_HASHSIZE=32768
+    fi
+    HL_RMEM_DEFAULT=262144
+    HL_WMEM_DEFAULT=262144
+    HL_TCP_RMEM="4096 262144 ${HL_BUF_MAX_BYTES}"
+    HL_TCP_WMEM="4096 131072 ${HL_BUF_MAX_BYTES}"
+}
+
+# 函数：全面检查当前主机网络状况并给出编号建议
+check_host_network_health() {
+    local mem_kb mem_mb avail_kb avail_mb swap_kb swap_mb load_avg
+    local cur_kernel cur_algo cur_qdisc main_iface live_qdisc
+    local rmem_def wmem_def rmem_max wmem_max tcp_rmem tcp_wmem
+    local notsent_lowat slow_start mtu_probing syn_ret synack_ret somaxconn backlog
+    local ct_cnt ct_max ct_hash ct_pct ct_estab ct_tw
+    local out_segs retrans_segs retrans_pct
+    local dmesg_out ct_full_cnt oom_cnt htb_evt_cnt conflicts
+    local recs=() rec_idx
+
+    detect_bbr_version
+    cur_kernel=$(uname -r 2>/dev/null || echo "未知")
+    cur_algo=$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null || echo "未知")
+    cur_qdisc=$(sysctl -n net.core.default_qdisc 2>/dev/null || echo "未知")
+
+    mem_kb=$(awk '/^MemTotal:/ {print $2}' "$PROC_MEMINFO_FILE" 2>/dev/null || echo 0)
+    avail_kb=$(awk '/^MemAvailable:/ {print $2}' "$PROC_MEMINFO_FILE" 2>/dev/null || echo 0)
+    swap_kb=$(awk '/^SwapTotal:/ {print $2}' "$PROC_MEMINFO_FILE" 2>/dev/null || echo 0)
+    mem_mb=$((mem_kb / 1024))
+    avail_mb=$((avail_kb / 1024))
+    swap_mb=$((swap_kb / 1024))
+    load_avg=$(awk '{print $1, $2, $3}' /proc/loadavg 2>/dev/null || echo "未知")
+
+    get_high_loss_profile_params "$mem_mb"
+
+    main_iface=$(get_default_route_interfaces | head -n 1)
+    live_qdisc="未知"
+    if [[ -n "$main_iface" ]] && command -v tc >/dev/null 2>&1; then
+        live_qdisc=$(tc qdisc show dev "$main_iface" 2>/dev/null | head -n 1 | awk '{print $2}')
+    fi
+
+    # 读取 TCP 统计与重传率
+    out_segs=0
+    retrans_segs=0
+    retrans_pct="0.00"
+    if [[ -r "$PROC_SNMP_FILE" ]]; then
+        read -r out_segs retrans_segs < <(awk '
+            $1=="Tcp:" && !hdr {
+                for (i=2; i<=NF; i++) {
+                    if ($i=="OutSegs") o_col=i
+                    if ($i=="RetransSegs") r_col=i
+                }
+                hdr=1; next
+            }
+            $1=="Tcp:" && hdr {
+                print (o_col ? $o_col : 0), (r_col ? $r_col : 0)
+                exit
+            }
+        ' "$PROC_SNMP_FILE")
+        if [[ "${out_segs:-0}" =~ ^[0-9]+$ ]] && (( out_segs > 0 )); then
+            retrans_pct=$(awk -v r="${retrans_segs:-0}" -v o="$out_segs" 'BEGIN { printf "%.2f", (r * 100.0) / o }')
+        fi
+    fi
+
+    # 读取内核网络参数
+    rmem_def=$(sysctl -n net.core.rmem_default 2>/dev/null || echo 0)
+    wmem_def=$(sysctl -n net.core.wmem_default 2>/dev/null || echo 0)
+    rmem_max=$(sysctl -n net.core.rmem_max 2>/dev/null || echo 0)
+    wmem_max=$(sysctl -n net.core.wmem_max 2>/dev/null || echo 0)
+    tcp_rmem=$(sysctl -n net.ipv4.tcp_rmem 2>/dev/null || echo "未知")
+    tcp_wmem=$(sysctl -n net.ipv4.tcp_wmem 2>/dev/null || echo "未知")
+    notsent_lowat=$(sysctl -n net.ipv4.tcp_notsent_lowat 2>/dev/null || echo 0)
+    slow_start=$(sysctl -n net.ipv4.tcp_slow_start_after_idle 2>/dev/null || echo "")
+    mtu_probing=$(sysctl -n net.ipv4.tcp_mtu_probing 2>/dev/null || echo "")
+    syn_ret=$(sysctl -n net.ipv4.tcp_syn_retries 2>/dev/null || echo "")
+    synack_ret=$(sysctl -n net.ipv4.tcp_synack_retries 2>/dev/null || echo "")
+    somaxconn=$(sysctl -n net.core.somaxconn 2>/dev/null || echo 0)
+    backlog=$(sysctl -n net.core.netdev_max_backlog 2>/dev/null || echo 0)
+
+    # 读取 nf_conntrack 状态
+    ct_cnt=""
+    ct_max=""
+    ct_hash=""
+    ct_pct=0
+    ct_estab=$(sysctl -n net.netfilter.nf_conntrack_tcp_timeout_established 2>/dev/null || echo "")
+    ct_tw=$(sysctl -n net.netfilter.nf_conntrack_tcp_timeout_time_wait 2>/dev/null || echo "")
+    if [[ -r "$PROC_CONNTRACK_COUNT_FILE" && -r "$PROC_CONNTRACK_MAX_FILE" ]]; then
+        ct_cnt=$(cat "$PROC_CONNTRACK_COUNT_FILE" 2>/dev/null || echo 0)
+        ct_max=$(cat "$PROC_CONNTRACK_MAX_FILE" 2>/dev/null || echo 0)
+        ct_hash=$(cat "$SYS_CONNTRACK_HASHSIZE_FILE" 2>/dev/null || echo "未知")
+        if [[ "$ct_max" =~ ^[0-9]+$ ]] && (( ct_max > 0 )); then
+            ct_pct=$((ct_cnt * 100 / ct_max))
+        fi
+    fi
+
+    # 检查 dmesg 异常日志
+    dmesg_out=$(sudo dmesg 2>/dev/null || dmesg 2>/dev/null || true)
+    ct_full_cnt=$(printf '%s\n' "$dmesg_out" | grep -c 'nf_conntrack:.*table full' 2>/dev/null || true)
+    oom_cnt=$(printf '%s\n' "$dmesg_out" | grep -c 'Out of memory: Killed process' 2>/dev/null || true)
+    htb_evt_cnt=$(printf '%s\n' "$dmesg_out" | grep -c 'htb: too many events' 2>/dev/null || true)
+
+    conflicts=$(find_sysctl_conf_conflicts)
+
+    print_separator
+    echo -e "\033[1;35m🩺 主机网络健康体检报告\033[0m"
+    print_separator
+    echo -e "\033[1;36m[1] 内核 / BBR / 队列状态\033[0m"
+    echo -e "  运行内核：    \033[1;32m$cur_kernel\033[0m"
+    echo -e "  BBR 版本：    \033[1;33m$DETECTED_BBR_LABEL\033[0m（$DETECTED_BBR_REASON）"
+    echo -e "  拥塞/队列：   \033[1;32m$cur_algo\033[0m / 默认 \033[1;32m$cur_qdisc\033[0m / 网卡(${main_iface:-无})实际 \033[1;32m$live_qdisc\033[0m"
+    echo -e "  内存/负载：   内存 \033[1;32m${mem_mb} MB\033[0m（可用 ${avail_mb} MB，Swap ${swap_mb} MB）| 负载 $load_avg"
+
+    echo -e "\033[1;36m[2] TCP 重传与连接追踪 (nf_conntrack)\033[0m"
+    echo -e "  TCP 重传率：  \033[1;33m${retrans_pct}%\033[0m（重传 ${retrans_segs} / 总发送 ${out_segs}）"
+    if [[ -n "$ct_max" ]]; then
+        echo -e "  conntrack：   \033[1;33m${ct_cnt} / ${ct_max}\033[0m（占用 ${ct_pct}%，hashsize=${ct_hash}，estab超时=${ct_estab:-未知}s，tw=${ct_tw:-未知}s）"
+    else
+        echo -e "  conntrack：   未加载 nf_conntrack 模块（无状态防火墙/无 NAT）"
+    fi
+    if [[ "${ct_full_cnt:-0}" -gt 0 || "${oom_cnt:-0}" -gt 0 || "${htb_evt_cnt:-0}" -gt 0 ]]; then
+        echo -e "  内核告警：    \033[31mconntrack溢满=${ct_full_cnt}次 | OOM杀进程=${oom_cnt}次 | HTB告警=${htb_evt_cnt}次\033[0m"
+    else
+        echo -e "  内核告警：    \033[1;32m无 conntrack 溢满 / OOM 异常日志\033[0m"
+    fi
+
+    echo -e "\033[1;36m[3] Socket 缓冲区与高丢包相关参数\033[0m"
+    echo -e "  rmem_default/max：  $((rmem_def / 1024)) KB / $((rmem_max / 1024)) KB"
+    echo -e "  wmem_default/max：  $((wmem_def / 1024)) KB / $((wmem_max / 1024)) KB"
+    echo -e "  tcp_rmem：          $tcp_rmem"
+    echo -e "  tcp_wmem：          $tcp_wmem"
+    echo -e "  关键标志：          slow_start_after_idle=${slow_start:-?} | mtu_probing=${mtu_probing:-?} | notsent_lowat=${notsent_lowat:-?}"
+    echo -e "  握手与队列：        syn_retries=${syn_ret:-?} | synack_retries=${synack_ret:-?} | somaxconn=${somaxconn} | backlog=${backlog}"
+
+    # --- 逐项生成诊断建议 ---
+    if [[ "${ct_full_cnt:-0}" -gt 0 ]]; then
+        recs+=("[严重] 提高 netfilter 连接追踪上限（dmesg 已出现 ${ct_full_cnt} 次 nf_conntrack: table full 丢包！当前上限 ${ct_max:-?}，建议提升至 ${HL_CONNTRACK_MAX} 并调大 hashsize=${HL_CONNTRACK_HASHSIZE}）")
+    elif [[ -n "$ct_max" ]] && (( ct_pct >= 70 || ct_max < 32768 )); then
+        recs+=("[重要] 提高 nf_conntrack_max 上限（当前 ${ct_cnt}/${ct_max}，占用 ${ct_pct}%，多端口代理极易溢满丢包，建议提升至 ${HL_CONNTRACK_MAX}）")
+    fi
+
+    if [[ -n "$ct_estab" && "$ct_estab" =~ ^[0-9]+$ ]] && (( ct_estab > 86400 )); then
+        recs+=("[建议] 缩短 nf_conntrack_tcp_timeout_established（当前 ${ct_estab}s≈$((ct_estab/86400))天，建议降至 7200s 加速回收空闲连接）")
+    fi
+
+    if [[ "$rmem_max" =~ ^[0-9]+$ && "$wmem_max" =~ ^[0-9]+$ ]] && (( rmem_max < 8388608 || wmem_max < 8388608 )); then
+        recs+=("[重要] 优化 rmem_max / wmem_max 缓冲区（当前仅 $((rmem_max/1024))KB/$((wmem_max/1024))KB，会严重卡死高延迟 TCP 上传与 Hysteria2/QUIC 吞吐，按本机 ${mem_mb}MB 内存建议调至 ${HL_BUF_MAX_MB}MB）")
+    fi
+
+    if [[ "$rmem_def" =~ ^[0-9]+$ && "$wmem_def" =~ ^[0-9]+$ ]] && (( mem_mb > 0 && mem_mb <= 1536 )) && (( rmem_def >= 2097152 || wmem_def >= 2097152 || rmem_max > HL_BUF_MAX_BYTES * 2 )); then
+        recs+=("[重要] 收敛过大的默认/最大缓冲区（本机内存 ${mem_mb}MB，当前默认缓存 $((rmem_def/1024))KB / 最大 $((rmem_max/1048576))MB，高并发易引发 OOM 和发送队列积压，建议默认 256KB / 上限 ${HL_BUF_MAX_MB}MB）")
+    fi
+
+    if [[ "${oom_cnt:-0}" -gt 0 ]]; then
+        recs+=("[严重] 检测到系统近期触发过 ${oom_cnt} 次 OOM 杀进程，建议降低 rmem_default/wmem_default（<=256KB）并控制内存占用")
+    fi
+
+    if [[ "$cur_algo" != "bbr" ]]; then
+        recs+=("[重要] 当前未启用 BBR 拥塞控制（当前为 ${cur_algo}），建议启用 BBR + FQ")
+    fi
+
+    if awk -v p="$retrans_pct" 'BEGIN { exit !(p >= 5.0) }'; then
+        if [[ "$DETECTED_BBR_MAJOR" == "2" || "$DETECTED_BBR_MAJOR" == "3" ]]; then
+            recs+=("[重要] 当前 TCP 重传率高达 ${retrans_pct}% 且正在运行 ${DETECTED_BBR_LABEL}（带丢包退避会压低下载），强烈建议运行菜单 15 切换原版 BBR v1 内核")
+        else
+            recs+=("[提示] 当前 TCP 重传率高达 ${retrans_pct}%（线路本身晚高峰拥塞/丢包较重），建议运行菜单 17 应用高丢包参数，或搭配 Hysteria2 等抗丢包协议")
+        fi
+    elif [[ "$DETECTED_BBR_MAJOR" == "2" || "$DETECTED_BBR_MAJOR" == "3" ]]; then
+        recs+=("[提示] 当前运行 ${DETECTED_BBR_LABEL}；若面向国内晚高峰高丢包线路（如电信 163）发现下载慢、上传快，可用菜单 15 切换原版 BBR v1 对比")
+    fi
+
+    if [[ "$syn_ret" =~ ^[0-9]+$ && "$syn_ret" -lt 4 ]] || [[ "$synack_ret" =~ ^[0-9]+$ && "$synack_ret" -lt 4 ]]; then
+        recs+=("[重要] 恢复 tcp_syn_retries / tcp_synack_retries 至 5（当前为 ${syn_ret}/${synack_ret}，高丢包下极易建连超时失败）")
+    fi
+
+    if [[ "$slow_start" == "1" ]]; then
+        recs+=("[建议] 关闭 tcp_slow_start_after_idle (=0)，避免长连接短暂空闲后重新慢启动掉速")
+    fi
+
+    if [[ "$mtu_probing" == "0" ]]; then
+        recs+=("[建议] 开启 tcp_mtu_probing (=1)，防止跨境链路 MTU 黑洞导致大包卡死")
+    fi
+
+    if [[ "$notsent_lowat" =~ ^[0-9]+$ ]] && (( notsent_lowat > 65536 )); then
+        recs+=("[建议] 将 tcp_notsent_lowat 设为 16384（当前为无限制/过大），可明显降低高丢包下的发送队列积压与卡顿")
+    fi
+
+    if [[ "$live_qdisc" == "htb" ]]; then
+        recs+=("[提示] 主网卡 ${main_iface} 当前运行 HTB 队列（通常来自端口限速脚本），限速期间会替代原生 fq pacing，属正常现象")
+    elif [[ "$live_qdisc" != "fq" && "$live_qdisc" != "未知" ]]; then
+        recs+=("[建议] 主网卡 ${main_iface} 当前队列为 ${live_qdisc}，搭配 BBR 建议切换为 fq")
+    fi
+
+    if [[ -n "$conflicts" ]]; then
+        recs+=("[重要] 检测到 $ETC_SYSCTL_CONF 中存在网络参数，sysctl --system 会后加载并覆盖 $SYSCTL_CONF（可用菜单 17 自动备份并清理冲突项）")
+    fi
+
+    print_separator
+    echo -e "\033[1;33m📋 诊断建议（按优先级汇总）：\033[0m"
+    if [[ ${#recs[@]} -eq 0 ]]; then
+        echo -e "\033[1;32m✔ 当前主机网络参数健康，未发现明显瓶颈！\033[0m"
+    else
+        for rec_idx in "${!recs[@]}"; do
+            echo -e "\033[33m $((rec_idx+1)). ${recs[$rec_idx]}\033[0m"
+        done
+        echo ""
+        echo -e "\033[36m👉 建议操作：可直接运行 \033[1;32m菜单 17（高丢包线路综合调优）\033[36m 一键优化上述网络参数；如需降级 BBR v1 请运行 \033[1;32m菜单 15\033[36m。\033[0m"
+    fi
+    print_separator
+}
+
+# ==============================================================================
+# 菜单 17：丢包高线路综合调优方案（按内存安全自适应 rmem/conntrack/重传参数）
+# ==============================================================================
+
+# 函数：注释 /etc/sysctl.conf 中会覆盖本脚本的冲突网络项（先备份）
+comment_conflicting_etc_sysctl() {
+    local backup_dir=""
+    [[ -r "$ETC_SYSCTL_CONF" ]] || return 0
+    sudo mkdir -p "$BOOT_BACKUP_DIR" || return 1
+    backup_dir=$(sudo mktemp -d "$BOOT_BACKUP_DIR/sysctl.XXXXXX") || return 1
+    sudo cp -p "$ETC_SYSCTL_CONF" "$backup_dir/sysctl.conf.bak" || return 1
+
+    # 先修复常见的缺失换行拼行，再注释冲突网络参数
+    sudo sed -i -E 's/(somaxconn[[:space:]]*=[[:space:]]*[0-9]+)(fs\.file-max)/\1\n\2/g' "$ETC_SYSCTL_CONF"
+    sudo sed -i -E 's/^([[:space:]]*(net\.core\.(rmem|wmem|default_qdisc|somaxconn|netdev_max_backlog)|net\.ipv4\.(tcp_rmem|tcp_wmem|tcp_congestion_control|tcp_slow_start_after_idle|tcp_mtu_probing|tcp_syn_retries|tcp_synack_retries|tcp_notsent_lowat)|net\.netfilter\.nf_conntrack_))/# [commented by Actions-bbr-v3] \1/' "$ETC_SYSCTL_CONF"
+    echo -e "\033[1;32m✔ 已备份 $ETC_SYSCTL_CONF 至 $backup_dir/sysctl.conf.bak 并注释冲突项\033[0m"
+}
+
+# 函数：应用高丢包线路综合调优方案
+apply_high_loss_tuning() {
+    local mem_kb mem_mb conflicts answer iface conntrack_ready=0
+
+    mem_kb=$(awk '/^MemTotal:/ {print $2}' "$PROC_MEMINFO_FILE" 2>/dev/null || echo 1048576)
+    mem_mb=$((mem_kb / 1024))
+    get_high_loss_profile_params "$mem_mb"
+
+    print_separator
+    echo -e "\033[1;35m🛠️  高丢包线路综合调优方案\033[0m"
+    echo -e "\033[36m  本机内存：  \033[1;32m${mem_mb} MB\033[0m  →  自动匹配：\033[1;33m${HL_TIER_NAME}\033[0m"
+    echo -e "\033[36m  调优目标：  \033[0m消除 conntrack 溢满丢包、解锁高 RTT 收发窗口、防止小内存 OOM 与 Send-Q 积压、加固丢包握手重试"
+    print_separator
+
+    # 1. 加载核心模块（bbr / fq / nf_conntrack）
+    sudo modprobe tcp_bbr 2>/dev/null || true
+    load_qdisc_module "fq" || true
+    if [[ -e "$PROC_CONNTRACK_MAX_FILE" ]] || sudo modprobe nf_conntrack 2>/dev/null; then
+        conntrack_ready=1
+    fi
+
+    # 2. 启用 BBR + FQ（若当前网卡有 HTB 限速队列，保留不破坏）
+    if sudo sysctl -w net.core.default_qdisc="fq" >/dev/null 2>&1 \
+        && sudo sysctl -w net.ipv4.tcp_congestion_control="bbr" >/dev/null 2>&1; then
+        echo -e "\033[1;32m✔ 已启用 BBR + FQ\033[0m"
+    else
+        echo -e "\033[31m✘ BBR + FQ 启用失败，请先确认当前内核支持 tcp_bbr 和 fq。\033[0m"
+        return 1
+    fi
+
+    if ensure_iproute2_tools; then
+        while IFS= read -r iface; do
+            [[ -z "$iface" ]] && continue
+            if interface_uses_htb_qdisc "$iface"; then
+                echo -e "\033[33m⚠ 检测到网卡 $iface 当前正在使用 HTB 流控队列（限速脚本运行中），已保留原队列不强行替换。\033[0m"
+            else
+                sudo tc qdisc replace dev "$iface" root fq 2>/dev/null \
+                    && echo -e "\033[1;32m✔ 当前网卡 $iface 已立即切换为 fq\033[0m" || true
+            fi
+        done < <(get_default_route_interfaces)
+    fi
+
+    # 3. 写入永久 sysctl 配置文件
+    clean_sysctl_conf
+    clean_smart_tuning_conf
+    {
+        echo "# High-loss line tuning by Actions-bbr-v3 (${HL_TIER_NAME})"
+        echo "fs.file-max = ${HL_FILE_MAX}"
+        echo "net.core.default_qdisc = fq"
+        echo "net.ipv4.tcp_congestion_control = bbr"
+        echo "net.core.rmem_default = ${HL_RMEM_DEFAULT}"
+        echo "net.core.wmem_default = ${HL_WMEM_DEFAULT}"
+        echo "net.core.rmem_max = ${HL_BUF_MAX_BYTES}"
+        echo "net.core.wmem_max = ${HL_BUF_MAX_BYTES}"
+        echo "net.core.optmem_max = ${HL_OPTMEM_BYTES}"
+        echo "net.ipv4.tcp_rmem = ${HL_TCP_RMEM}"
+        echo "net.ipv4.tcp_wmem = ${HL_TCP_WMEM}"
+        echo "net.ipv4.tcp_moderate_rcvbuf = 1"
+        echo "net.ipv4.tcp_notsent_lowat = 16384"
+        echo "net.ipv4.tcp_window_scaling = 1"
+        echo "net.ipv4.tcp_sack = 1"
+        echo "net.ipv4.tcp_dsack = 1"
+        echo "net.ipv4.tcp_mtu_probing = 1"
+        echo "net.ipv4.tcp_slow_start_after_idle = 0"
+        echo "net.ipv4.tcp_no_metrics_save = 1"
+        echo "net.ipv4.tcp_ecn = 0"
+        echo "net.ipv4.tcp_fastopen = 3"
+        echo "net.ipv4.tcp_tw_reuse = 1"
+        echo "net.ipv4.tcp_fin_timeout = 15"
+        echo "net.ipv4.tcp_keepalive_time = 600"
+        echo "net.ipv4.tcp_keepalive_intvl = 30"
+        echo "net.ipv4.tcp_keepalive_probes = 3"
+        echo "net.ipv4.tcp_syn_retries = 5"
+        echo "net.ipv4.tcp_synack_retries = 5"
+        echo "net.ipv4.tcp_retries2 = 12"
+        echo "net.ipv4.tcp_syncookies = 1"
+        echo "net.core.somaxconn = ${HL_SOMAXCONN}"
+        echo "net.core.netdev_max_backlog = ${HL_NETDEV_BACKLOG}"
+        echo "net.ipv4.tcp_max_syn_backlog = ${HL_SYN_BACKLOG}"
+        echo "net.ipv4.ip_local_port_range = 1024 65535"
+        if [[ "$conntrack_ready" == "1" ]]; then
+            echo "net.netfilter.nf_conntrack_max = ${HL_CONNTRACK_MAX}"
+            echo "net.netfilter.nf_conntrack_tcp_timeout_established = 7200"
+            echo "net.netfilter.nf_conntrack_tcp_timeout_time_wait = 30"
+            echo "net.netfilter.nf_conntrack_tcp_timeout_close_wait = 30"
+            echo "net.netfilter.nf_conntrack_tcp_timeout_fin_wait = 30"
+            echo "net.netfilter.nf_conntrack_udp_timeout = 30"
+            echo "net.netfilter.nf_conntrack_udp_timeout_stream = 120"
+        fi
+    } | sudo tee -a "$SYSCTL_CONF" >/dev/null
+
+    # 4. 持久化模块与 nf_conntrack hashsize
+    persist_bbr_boot_modules "$conntrack_ready"
+    if [[ "$conntrack_ready" == "1" ]]; then
+        echo "options nf_conntrack hashsize=${HL_CONNTRACK_HASHSIZE}" | sudo tee "$MODPROBE_CONNTRACK_CONF" >/dev/null
+        if [[ -w "$SYS_CONNTRACK_HASHSIZE_FILE" ]]; then
+            echo "$HL_CONNTRACK_HASHSIZE" | sudo tee "$SYS_CONNTRACK_HASHSIZE_FILE" >/dev/null 2>&1 || true
+        fi
+    fi
+
+    # 5. 检查 /etc/sysctl.conf 是否会覆盖 sysctl.d 配置
+    conflicts=$(find_sysctl_conf_conflicts)
+    if [[ -n "$conflicts" ]]; then
+        echo -e "\033[33m⚠ 检测到 $ETC_SYSCTL_CONF 中存在会覆盖 $SYSCTL_CONF 的旧网络参数：\033[0m"
+        printf '%s\n' "$conflicts" | head -n 8
+        echo -n -e "\033[36m是否自动备份 $ETC_SYSCTL_CONF 并注释上述冲突项（推荐 y）？(y/n，默认 y): \033[0m"
+        read -r answer
+        if [[ -z "$answer" || "$answer" == "y" || "$answer" == "Y" ]]; then
+            comment_conflicting_etc_sysctl
+        else
+            echo -e "\033[33m已跳过清理 $ETC_SYSCTL_CONF，重启或 sysctl --system 后部分参数可能被旧配置覆盖。\033[0m"
+        fi
+    fi
+
+    # 6. 立即应用配置（先用 -p 精准生效，再 --system 校验全局一致性）
+    sudo sysctl -p "$SYSCTL_CONF" >/dev/null 2>&1 || true
+    sudo sysctl --system >/dev/null 2>&1 || true
+
+    echo -e "\033[1;32m✔ 高丢包线路综合调优已应用并持久化到：$SYSCTL_CONF\033[0m"
+    echo -e "\033[36m  匹配档位：        \033[1;32m${HL_TIER_NAME}\033[0m"
+    echo -e "\033[36m  rmem/wmem 上限：  \033[1;32m${HL_BUF_MAX_MB} MB\033[0m（默认 256 KB，防小内存 OOM）"
+    echo -e "\033[36m  tcp_rmem：        \033[1;32m$(sysctl -n net.ipv4.tcp_rmem 2>/dev/null || echo "$HL_TCP_RMEM")\033[0m"
+    echo -e "\033[36m  tcp_wmem：        \033[1;32m$(sysctl -n net.ipv4.tcp_wmem 2>/dev/null || echo "$HL_TCP_WMEM")\033[0m"
+    echo -e "\033[36m  握手重试/低水位： \033[1;32msyn=$(sysctl -n net.ipv4.tcp_syn_retries 2>/dev/null || echo 5) / synack=$(sysctl -n net.ipv4.tcp_synack_retries 2>/dev/null || echo 5) / notsent_lowat=$(sysctl -n net.ipv4.tcp_notsent_lowat 2>/dev/null || echo 16384)\033[0m"
+    if [[ "$conntrack_ready" == "1" ]]; then
+        echo -e "\033[36m  nf_conntrack：    \033[1;32m上限 $(sysctl -n net.netfilter.nf_conntrack_max 2>/dev/null || echo "$HL_CONNTRACK_MAX") / hashsize=${HL_CONNTRACK_HASHSIZE}\033[0m"
+    fi
+
+    detect_bbr_version
+    if [[ "$DETECTED_BBR_MAJOR" == "2" || "$DETECTED_BBR_MAJOR" == "3" ]]; then
+        echo -e "\033[33m⚠ 提示：当前内核运行的是 ${DETECTED_BBR_LABEL}（含丢包退避）。若晚高峰丢包 >5% 导致 TCP 下载偏慢，\033[0m"
+        echo -e "\033[33m  建议配合运行菜单 15 切换回发行版原版 BBR v1 内核，效果通常会显著更好！\033[0m"
+    fi
+}
+
 # 美化输出的分隔线
 print_separator() {
     echo -e "\033[34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
@@ -1569,8 +2355,11 @@ echo -e "\033[33m11. 🧹 清空网络优化配置\033[0m"
 echo -e "\033[33m12. 🧨 BBR v3 疯批模式（极限测速挑战）\033[0m"
 echo -e "\033[33m13. 禁用 IPv6（保留 IPv4）\033[0m"
 echo -e "\033[33m14. 恢复 IPv6\033[0m"
+echo -e "\033[33m15. 🛡️  安装/切换 BBR v1（检测当前 v1/v2/v3，高丢包线路推荐）\033[0m"
+echo -e "\033[33m16. 🩺 检查当前主机网络状况（全面体检与优化建议）\033[0m"
+echo -e "\033[33m17. 🛠️  丢包高线路综合调优（自适应内存/rmem/conntrack/重传参数）\033[0m"
 print_separator
-echo -n -e "\033[36m请选择一个操作 (1-14) (｡･ω･｡): \033[0m"
+echo -n -e "\033[36m请选择一个操作 (1-17) (｡･ω･｡): \033[0m"
 read -r ACTION
 
 case "$ACTION" in
@@ -1681,7 +2470,19 @@ case "$ACTION" in
     14)
         restore_ipv6
         ;;
+    15)
+        echo -e "\033[1;32m🛡️ 您选择了检测并安装/切换 BBR v1！\033[0m"
+        install_or_switch_bbr1
+        ;;
+    16)
+        echo -e "\033[1;32m🩺 正在对当前主机网络状况进行全面体检...\033[0m"
+        check_host_network_health
+        ;;
+    17)
+        echo -e "\033[1;32m🛠️ 您选择了丢包高线路综合调优方案！\033[0m"
+        apply_high_loss_tuning
+        ;;
     *)
-        echo -e "\033[31m(￣▽￣)ゞ 无效的选项，请输入 1-14 之间的数字哦~\033[0m"
+        echo -e "\033[31m(￣▽￣)ゞ 无效的选项，请输入 1-17 之间的数字哦~\033[0m"
         ;;
 esac

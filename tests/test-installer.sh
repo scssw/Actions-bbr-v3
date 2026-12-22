@@ -18,6 +18,18 @@ setup_fixture() {
     IPV6_CONF="$CASE_DIR/99-joeyblog-ipv6.conf"
     IPV6_PROC_DIR="$CASE_DIR/proc-ipv6"
     IPV6_STATE_FILE="$CASE_DIR/state/ipv6-before-disable"
+    SYSCTL_CONF="$CASE_DIR/99-joeyblog.conf"
+    MODULES_CONF="$CASE_DIR/joeyblog-qdisc.conf"
+    MODULES_NET_CONF="$CASE_DIR/99-joeyblog-net.conf"
+    MODPROBE_CONNTRACK_CONF="$CASE_DIR/99-joeyblog-conntrack.conf"
+    ETC_SYSCTL_CONF="$CASE_DIR/etc-sysctl.conf"
+    GRUB_DEFAULT_FILE="$CASE_DIR/etc-default-grub"
+    GRUB_CFG_FILE=""
+    PROC_MEMINFO_FILE="$CASE_DIR/meminfo"
+    PROC_SNMP_FILE="$CASE_DIR/snmp"
+    PROC_CONNTRACK_COUNT_FILE="$CASE_DIR/ct_count"
+    PROC_CONNTRACK_MAX_FILE="$CASE_DIR/ct_max"
+    SYS_CONNTRACK_HASHSIZE_FILE="$CASE_DIR/ct_hashsize"
     PACKAGE_DIR="$CASE_DIR/packages"
     COMMAND_LOG="$CASE_DIR/commands"
     RELEASE='7.3.1-joeyblog-bbrv3'
@@ -328,6 +340,202 @@ test_download_filters_and_isolates_packages() (
     [[ ! -e "$(cat "$fixture_dir/package-dir")" ]] || fail '下载目录未清理'
 )
 
+test_detect_bbr_version_variants() (
+    setup_fixture
+    local mock_uname='7.2.8-joeyblog-bbrv3' mock_algo='bbr' mock_avail='reno cubic bbr' mock_modinfo='version:        3'
+    uname() { echo "$mock_uname"; }
+    modinfo() { printf '%s\n' "$mock_modinfo"; }
+    ss() { return 0; }
+    sysctl() {
+        if [[ "$1" == -n && "$2" == net.ipv4.tcp_congestion_control ]]; then echo "$mock_algo"
+        elif [[ "$1" == -n && "$2" == net.ipv4.tcp_available_congestion_control ]]; then echo "$mock_avail"
+        fi
+    }
+
+    detect_bbr_version
+    [[ "$DETECTED_BBR_MAJOR" == "3" ]] || fail "未能识别 BBR v3 (got $DETECTED_BBR_MAJOR)"
+
+    mock_modinfo='version:        2'
+    mock_uname='6.6.0-custom'
+    detect_bbr_version
+    [[ "$DETECTED_BBR_MAJOR" == "2" ]] || fail "未能识别 BBR v2 (got $DETECTED_BBR_MAJOR)"
+
+    mock_modinfo=''
+    mock_uname='6.1.0-31-amd64'
+    mock_algo='bbr2'
+    mock_avail='reno cubic bbr2'
+    detect_bbr_version
+    [[ "$DETECTED_BBR_MAJOR" == "2" ]] || fail "未能通过 bbr2 算法识别 BBR v2 (got $DETECTED_BBR_MAJOR)"
+
+    mock_algo='bbr'
+    mock_avail='reno cubic bbr'
+    detect_bbr_version
+    [[ "$DETECTED_BBR_MAJOR" == "1" ]] || fail "未能识别原生 BBR v1 (got $DETECTED_BBR_MAJOR)"
+
+    mock_uname='7.2.8-joeyblog-bbrv3'
+    detect_bbr_version
+    [[ "$DETECTED_BBR_MAJOR" == "3" ]] || fail "未能在无 modinfo 时通过内核名识别 BBR v3 (got $DETECTED_BBR_MAJOR)"
+
+    mock_uname='5.15.0-bbrplus'
+    detect_bbr_version
+    [[ "$DETECTED_BBR_MAJOR" == "bbrplus" ]] || fail "未能识别 BBRplus (got $DETECTED_BBR_MAJOR)"
+)
+
+test_bbr1_switch_selects_stock_kernel_and_rolls_back() (
+    setup_fixture
+    echo kernel-v3 > "$BOOT_DIR/vmlinuz-7.2.8-joeyblog-bbrv3"
+    echo initrd-v3 > "$BOOT_DIR/initrd.img-7.2.8-joeyblog-bbrv3"
+    echo kernel-61 > "$BOOT_DIR/vmlinuz-6.1.0-31-amd64"
+    echo initrd-61 > "$BOOT_DIR/initrd.img-6.1.0-31-amd64"
+    echo kernel-510 > "$BOOT_DIR/vmlinuz-5.10.0-20-amd64"
+    echo initrd-510 > "$BOOT_DIR/initrd.img-5.10.0-20-amd64"
+    cat > "$GRUB_DEFAULT_FILE" <<'EOF'
+GRUB_DEFAULT=0
+GRUB_TIMEOUT=2
+EOF
+    cat > "$BOOT_DIR/grub/grub.cfg" <<'EOF'
+menuentry 'Debian GNU/Linux' $menuentry_id_option 'gnulinux-simple-uuid1' {
+}
+submenu 'Advanced options for Debian GNU/Linux' $menuentry_id_option 'gnulinux-advanced-uuid1' {
+	menuentry 'Debian GNU/Linux, with Linux 7.2.8-joeyblog-bbrv3' $menuentry_id_option 'gnulinux-7.2.8-joeyblog-bbrv3-advanced-uuid1' {
+	}
+	menuentry 'Debian GNU/Linux, with Linux 6.1.0-31-amd64' $menuentry_id_option 'gnulinux-6.1.0-31-amd64-advanced-uuid1' {
+	}
+	menuentry 'Debian GNU/Linux, with Linux 6.1.0-31-amd64 (recovery mode)' $menuentry_id_option 'gnulinux-6.1.0-31-amd64-recovery-uuid1' {
+	}
+}
+EOF
+    local found_kernels entry_id
+    found_kernels=$(find_stock_bbr1_kernels)
+    [[ "$(printf '%s\n' "$found_kernels" | head -n 1)" == "6.1.0-31-amd64" ]] || fail "未按最新版本优先选出原版内核：$found_kernels"
+    ! printf '%s\n' "$found_kernels" | grep -q joeyblog || fail '不应把 joeyblog 内核当作 BBR v1 原版内核'
+
+    entry_id=$(find_grub_entry_id_for_kernel '6.1.0-31-amd64')
+    [[ "$entry_id" == 'gnulinux-advanced-uuid1>gnulinux-6.1.0-31-amd64-advanced-uuid1' ]] || fail "GRUB submenu ID 解析错误：$entry_id"
+
+    # 测试 update-grub 失败时自动回滚 GRUB_DEFAULT
+    MOCK_GRUB_FAILURE=1
+    expect_failure switch_grub_to_kernel '6.1.0-31-amd64' > "$CASE_DIR/grub-fail.out"
+    grep -qx 'GRUB_DEFAULT=0' "$GRUB_DEFAULT_FILE" || fail 'update-grub 失败后未回滚 GRUB_DEFAULT'
+
+    # 正常切换流程（菜单 15）
+    MOCK_GRUB_FAILURE=0
+    uname() { echo '7.2.8-joeyblog-bbrv3'; }
+    modinfo() { echo 'version:        3'; }
+    sysctl() {
+        case "$2" in
+            net.ipv4.tcp_congestion_control) echo bbr ;;
+            net.core.default_qdisc) echo fq ;;
+            net.ipv4.tcp_available_congestion_control) echo 'reno cubic bbr' ;;
+        esac
+    }
+    install_or_switch_bbr1 <<< $'1\nn\n' > "$CASE_DIR/bbr1.out"
+    grep -Fq 'GRUB_DEFAULT="gnulinux-advanced-uuid1>gnulinux-6.1.0-31-amd64-advanced-uuid1"' "$GRUB_DEFAULT_FILE" || fail '未写入目标 BBR v1 内核的 GRUB_DEFAULT'
+    grep -q 'tcp_bbr' "$MODULES_NET_CONF" || fail '未写入开机加载 tcp_bbr'
+    grep -q 'net.ipv4.tcp_congestion_control = bbr' "$SYSCTL_CONF" || fail '未持久化 bbr 配置'
+    [[ -s "$BOOT_DIR/vmlinuz-7.2.8-joeyblog-bbrv3" ]] || fail '切换 BBR v1 时不应删除原 BBR v3 内核'
+    ! grep -q '^reboot$' "$COMMAND_LOG" || fail '用户拒绝重启后仍调用了 reboot'
+)
+
+test_host_network_health_audit_recommendations() (
+    setup_fixture
+    printf 'MemTotal:         465920 kB\nMemAvailable:      61440 kB\nSwapTotal:       2097152 kB\n' > "$PROC_MEMINFO_FILE"
+    printf 'Tcp: RtoAlgorithm RtoMin RtoMax MaxConn ActiveOpens PassiveOpens AttemptFails EstabResets CurrEstab InSegs OutSegs RetransSegs\nTcp: 1 200 120000 -1 10 20 0 0 100 10000 10000 800\n' > "$PROC_SNMP_FILE"
+    echo 3900 > "$PROC_CONNTRACK_COUNT_FILE"
+    echo 4096 > "$PROC_CONNTRACK_MAX_FILE"
+    echo 4096 > "$SYS_CONNTRACK_HASHSIZE_FILE"
+    printf 'net.core.rmem_max = 212992\n' > "$ETC_SYSCTL_CONF"
+
+    uname() { echo '7.2.8-joeyblog-bbrv3'; }
+    modinfo() { echo 'version:        3'; }
+    dmesg() { printf '[1234.5] nf_conntrack: table full, dropping packet\n[1235.0] Out of memory: Killed process 999 (app)\n'; }
+    tc() { echo 'qdisc fq 0: dev eth0 root'; }
+    sysctl() {
+        case "$2" in
+            net.ipv4.tcp_congestion_control) echo bbr ;;
+            net.ipv4.tcp_available_congestion_control) echo 'reno cubic bbr' ;;
+            net.core.default_qdisc) echo fq ;;
+            net.core.rmem_default|net.core.wmem_default|net.core.rmem_max|net.core.wmem_max) echo 212992 ;;
+            net.ipv4.tcp_rmem) echo '4096 131072 6291456' ;;
+            net.ipv4.tcp_wmem) echo '4096 16384 4194304' ;;
+            net.ipv4.tcp_notsent_lowat) echo 4294967295 ;;
+            net.ipv4.tcp_slow_start_after_idle) echo 1 ;;
+            net.ipv4.tcp_mtu_probing) echo 0 ;;
+            net.ipv4.tcp_syn_retries|net.ipv4.tcp_synack_retries) echo 2 ;;
+            net.core.somaxconn) echo 4096 ;;
+            net.core.netdev_max_backlog) echo 1000 ;;
+            net.netfilter.nf_conntrack_tcp_timeout_established) echo 432000 ;;
+            net.netfilter.nf_conntrack_tcp_timeout_time_wait) echo 120 ;;
+        esac
+    }
+
+    check_host_network_health > "$CASE_DIR/health.out"
+    grep -q 'table full' "$CASE_DIR/health.out" || fail '未检测到 conntrack 溢满丢包建议'
+    grep -q 'rmem_max / wmem_max' "$CASE_DIR/health.out" || fail '未检测到 rmem/wmem 过小建议'
+    grep -q 'OOM' "$CASE_DIR/health.out" || fail '未检测到 OOM 告警建议'
+    grep -q '菜单 15' "$CASE_DIR/health.out" || fail '高重传 + BBR v3 时未建议切换 BBR v1'
+    grep -q 'tcp_syn_retries' "$CASE_DIR/health.out" || fail '未检测到 syn_retries 过低建议'
+    grep -q '覆盖' "$CASE_DIR/health.out" || fail '未检测到 /etc/sysctl.conf 覆盖冲突'
+    [[ ! -f "$SYSCTL_CONF" ]] || fail '只读体检不应写入 sysctl 配置文件'
+)
+
+test_high_loss_tuning_adapts_to_ram_and_clears() (
+    setup_fixture
+    printf 'MemTotal:         465920 kB\n' > "$PROC_MEMINFO_FILE"
+    echo 4096 > "$PROC_CONNTRACK_MAX_FILE"
+    echo 4096 > "$SYS_CONNTRACK_HASHSIZE_FILE"
+    printf 'net.core.rmem_max = 134217728\nnet.core.somaxconn = 65535fs.file-max = 512000\n' > "$ETC_SYSCTL_CONF"
+
+    uname() { echo '6.1.0-31-amd64'; }
+    modinfo() { return 0; }
+    modprobe() { return 0; }
+    lsmod() { echo 'sch_fq 16384 0'; }
+    tc() {
+        if [[ "$1" == qdisc && "$2" == show ]]; then
+            echo 'qdisc htb 1: dev eth0 root'
+        elif [[ "$1" == qdisc && "$2" == replace ]]; then
+            echo 'tc-replace-called' >> "$COMMAND_LOG"
+        fi
+    }
+    sysctl() {
+        case "$1" in
+            -w|-p|--system) return 0 ;;
+            -n)
+                case "$2" in
+                    net.core.default_qdisc) echo fq ;;
+                    net.ipv4.tcp_congestion_control) echo bbr ;;
+                    net.ipv4.tcp_available_congestion_control) echo 'reno cubic bbr' ;;
+                    net.ipv4.tcp_rmem) echo '4096 262144 16777216' ;;
+                    net.ipv4.tcp_wmem) echo '4096 131072 16777216' ;;
+                    net.ipv4.tcp_syn_retries|net.ipv4.tcp_synack_retries) echo 5 ;;
+                    net.ipv4.tcp_notsent_lowat) echo 16384 ;;
+                    net.netfilter.nf_conntrack_max) echo 65536 ;;
+                esac
+                ;;
+        esac
+    }
+
+    apply_high_loss_tuning <<< y > "$CASE_DIR/hl512.out"
+    grep -qx 'net.core.rmem_max = 16777216' "$SYSCTL_CONF" || fail '512MB 档位未使用 16MB 缓冲上限'
+    grep -qx 'net.netfilter.nf_conntrack_max = 65536' "$SYSCTL_CONF" || fail '未写入 conntrack_max = 65536'
+    grep -qx 'net.ipv4.tcp_syn_retries = 5' "$SYSCTL_CONF" || fail '未恢复 tcp_syn_retries = 5'
+    grep -qx 'net.ipv4.tcp_notsent_lowat = 16384' "$SYSCTL_CONF" || fail '未写入 tcp_notsent_lowat = 16384'
+    grep -qx 'options nf_conntrack hashsize=16384' "$MODPROBE_CONNTRACK_CONF" || fail '未持久化 conntrack hashsize'
+    [[ "$(cat "$SYS_CONNTRACK_HASHSIZE_FILE")" == "16384" ]] || fail '未立即写入运行态 hashsize'
+    grep -q 'nf_conntrack' "$MODULES_NET_CONF" || fail '未写入开机加载 nf_conntrack'
+    ! grep -q 'tc-replace-called' "$COMMAND_LOG" || fail '网卡运行 HTB 限速队列时不应强行覆盖为 fq'
+    grep -q '^# \[commented by Actions-bbr-v3\] net\.core\.rmem_max' "$ETC_SYSCTL_CONF" || fail '未注释 /etc/sysctl.conf 冲突行'
+
+    # 测试 2GB+ 档位
+    get_high_loss_profile_params 4096
+    [[ "$HL_BUF_MAX_MB" == "64" && "$HL_CONNTRACK_MAX" == "131072" && "$HL_CONNTRACK_HASHSIZE" == "32768" ]] || fail '2GB+ 档位参数计算异常'
+
+    # 测试菜单 11 清空能够一并清理菜单 17 的所有文件与键
+    clear_network_optimizations > "$CASE_DIR/clear.out"
+    ! grep -q 'nf_conntrack_max\|rmem_max\|tcp_syn_retries' "$SYSCTL_CONF" || fail '清空优化未移除高丢包调优键'
+    [[ ! -f "$MODULES_NET_CONF" && ! -f "$MODPROBE_CONNTRACK_CONF" ]] || fail '清空优化未删除模块/conntrack 持久化文件'
+)
+
 for test_name in \
     test_failed_install_preserves_old_kernel \
     test_missing_initramfs_and_grub_failure \
@@ -341,7 +549,11 @@ for test_name in \
     test_ipv6_disable_and_restore_own_config \
     test_real_deb_package_metadata \
     test_old_x86_boot_guard \
-    test_download_filters_and_isolates_packages; do
+    test_download_filters_and_isolates_packages \
+    test_detect_bbr_version_variants \
+    test_bbr1_switch_selects_stock_kernel_and_rolls_back \
+    test_host_network_health_audit_recommendations \
+    test_high_loss_tuning_adapts_to_ram_and_clears; do
     "$test_name"
     echo "通过：$test_name"
 done

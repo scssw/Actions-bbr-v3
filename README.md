@@ -63,6 +63,9 @@ Alpine 与 CentOS 的支持请求分别跟踪于 [#32](https://github.com/byJoey
 12. BBR v3 疯批模式（极限测速挑战）
 13. 禁用 IPv6
 14. 恢复 IPv6
+15. 安装/切换 BBR v1（检测当前 v1/v2/v3，高丢包线路推荐）
+16. 检查当前主机网络状况（全面体检与优化建议）
+17. 丢包高线路综合调优（自适应内存/rmem/conntrack/重传参数）
 ```
 
 常用流程：
@@ -365,6 +368,53 @@ net.ipv4.tcp_ecn = 0
 首次禁用前，脚本会把 `all`、`default` 和当前各接口的 `disable_ipv6` 原值保存到 `/var/lib/joeyblog/ipv6-before-disable`，重复禁用不会覆盖这份快照。
 
 菜单 `14` 撤回本项目的 IPv6 配置，先恢复 `all`、`default`，再逐接口恢复原值，最后重新加载系统的其他 sysctl 规则。已消失的接口跳过，新接口沿用原来的 `default` 设置。原有或其他持久规则仍禁用 IPv6 的接口会单独列出，脚本不会删除那些规则。恢复失败时保留快照供重试，成功后删除。菜单 `11` 清空网络优化时会保留这个独立开关。
+
+## 安装/切换 BBR v1（菜单 15）
+
+运行脚本后选择：
+
+```text
+15. 安装/切换 BBR v1（检测当前 v1/v2/v3，高丢包线路推荐）
+```
+
+脚本会先通过 `modinfo tcp_bbr`、内核名称、可用拥塞算法与 `ss` 实测特征，识别当前运行的是 **BBR v1**、**BBR v2**、**BBR v3** 还是 **BBRplus**：
+
+- 若当前已是原版 BBR v1 内核，则直接校验并启用 `bbr + fq`（不强行覆盖正在运行的 `htb` 限速队列）。
+- 若当前为 BBR v2 / v3（带丢包退避机制，在晚高峰高丢包跨洋线路如下行丢包 10%–35% 的普通 163 线路上容易压低下载速度），脚本会优先扫描 `/boot` 中已保留的发行版原版内核，备份 GRUB 后精确切换默认启动项，**不卸载原有 BBR v3 内核**以便随时回退；若本机没有原版内核，则提供一键通过 `apt-get` 安装官方默认内核并切换。
+
+## 检查当前主机网络状况（菜单 16）
+
+运行脚本后选择：
+
+```text
+16. 检查当前主机网络状况（全面体检与优化建议）
+```
+
+纯只读体检，不修改任何系统配置。检查项包括：
+
+- 内核版本、BBR 实际版本（v1/v2/v3）、当前算法与主网卡实际运行队列（识别 `fq`/`htb` 等）。
+- 内存/Swap/负载与 `dmesg` 近期 OOM Killer 记录。
+- 全系统 TCP 重传率（`RetransSegs / OutSegs`）。
+- `nf_conntrack` 连接追踪表占用率、上限、`hashsize`、超时配置及 `dmesg` 中的 `table full, dropping packet` 丢包告警。
+- `rmem`/`wmem` 默认值与上限、`tcp_rmem`/`tcp_wmem`、`tcp_notsent_lowat`、`tcp_slow_start_after_idle`、`tcp_mtu_probing`、`tcp_syn_retries`/`tcp_synack_retries`。
+- `/etc/sysctl.conf` 中是否存在会覆盖 `/etc/sysctl.d/*.conf` 的冲突配置。
+
+检测结束后会按优先级输出编号优化建议，并给出对应的菜单操作指引。
+
+## 丢包高线路综合调优（菜单 17）
+
+运行脚本后选择：
+
+```text
+17. 丢包高线路综合调优（自适应内存/rmem/conntrack/重传参数）
+```
+
+面向高丢包、高延迟跨洋线路与多端口代理场景的一键安全调优方案：
+
+- **按本机内存自动分档**：`<=512MB` 档上限 `16MB` / `conntrack 65536`；`1GB` 档上限 `32MB` / `conntrack 65536`；`>=2GB` 档上限 `64MB` / `conntrack 131072`。默认单连接缓冲保持 `256KB`，避免小内存高并发 OOM。
+- **高丢包抗退化参数**：设置 `tcp_notsent_lowat = 16384`（降低发送队列积压）、`tcp_slow_start_after_idle = 0`、`tcp_mtu_probing = 1`、`tcp_no_metrics_save = 1`、`tcp_ecn = 0`、`tcp_syn_retries = 5`、`tcp_synack_retries = 5`、`tcp_retries2 = 12`。
+- **连接追踪表加固**：扩容 `nf_conntrack_max` 与 `hashsize`（写入 `/etc/modprobe.d/99-joeyblog-conntrack.conf` 及 `/etc/modules-load.d/99-joeyblog-net.conf` 确保重启前加载），并缩短 `established`/`time_wait`/`udp` 过期时间。
+- **保护现有限速与清理冲突**：若主网卡正在使用 `htb` 流控队列则自动保留不覆盖；若 `/etc/sysctl.conf` 存在覆盖项，会提示自动备份并注释冲突行。所有写入项均可通过菜单 `11` 一键清空。
 
 ## 安全缓解
 

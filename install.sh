@@ -1986,44 +1986,37 @@ get_high_loss_profile_params() {
     HL_TCP_WMEM="4096 131072 ${HL_BUF_MAX_BYTES}"
 }
 
-# 函数：全面检查当前主机网络状况并给出编号建议
-check_host_network_health() {
-    local mem_kb mem_mb avail_kb avail_mb swap_kb swap_mb load_avg
-    local cur_kernel cur_algo cur_qdisc main_iface live_qdisc
-    local rmem_def wmem_def rmem_max wmem_max tcp_rmem tcp_wmem
-    local notsent_lowat slow_start mtu_probing syn_ret synack_ret somaxconn backlog
-    local ct_cnt ct_max ct_hash ct_pct ct_estab ct_tw
-    local out_segs retrans_segs retrans_pct
-    local dmesg_out ct_full_cnt oom_cnt htb_evt_cnt conflicts
-    local recs=() rec_idx
+# 函数：采集当前主机网络体检指标并生成结构化问题码（HEALTH_ISSUES）与建议（HEALTH_RECS）
+collect_host_network_health() {
+    local mem_kb avail_kb swap_kb
 
     detect_bbr_version
-    cur_kernel=$(uname -r 2>/dev/null || echo "未知")
-    cur_algo=$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null || echo "未知")
-    cur_qdisc=$(sysctl -n net.core.default_qdisc 2>/dev/null || echo "未知")
+    HEALTH_KERNEL=$(uname -r 2>/dev/null || echo "未知")
+    HEALTH_ALGO=$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null || echo "未知")
+    HEALTH_QDISC=$(sysctl -n net.core.default_qdisc 2>/dev/null || echo "未知")
 
     mem_kb=$(awk '/^MemTotal:/ {print $2}' "$PROC_MEMINFO_FILE" 2>/dev/null || echo 0)
     avail_kb=$(awk '/^MemAvailable:/ {print $2}' "$PROC_MEMINFO_FILE" 2>/dev/null || echo 0)
     swap_kb=$(awk '/^SwapTotal:/ {print $2}' "$PROC_MEMINFO_FILE" 2>/dev/null || echo 0)
-    mem_mb=$((mem_kb / 1024))
-    avail_mb=$((avail_kb / 1024))
-    swap_mb=$((swap_kb / 1024))
-    load_avg=$(awk '{print $1, $2, $3}' /proc/loadavg 2>/dev/null || echo "未知")
+    HEALTH_MEM_MB=$((mem_kb / 1024))
+    HEALTH_AVAIL_MB=$((avail_kb / 1024))
+    HEALTH_SWAP_MB=$((swap_kb / 1024))
+    HEALTH_LOAD=$(awk '{print $1, $2, $3}' /proc/loadavg 2>/dev/null || echo "未知")
 
-    get_high_loss_profile_params "$mem_mb"
+    get_high_loss_profile_params "$HEALTH_MEM_MB"
 
-    main_iface=$(get_default_route_interfaces | head -n 1)
-    live_qdisc="未知"
-    if [[ -n "$main_iface" ]] && command -v tc >/dev/null 2>&1; then
-        live_qdisc=$(tc qdisc show dev "$main_iface" 2>/dev/null | head -n 1 | awk '{print $2}')
+    HEALTH_MAIN_IFACE=$(get_default_route_interfaces | head -n 1)
+    HEALTH_LIVE_QDISC="未知"
+    if [[ -n "$HEALTH_MAIN_IFACE" ]] && command -v tc >/dev/null 2>&1; then
+        HEALTH_LIVE_QDISC=$(tc qdisc show dev "$HEALTH_MAIN_IFACE" 2>/dev/null | head -n 1 | awk '{print $2}')
     fi
 
     # 读取 TCP 统计与重传率
-    out_segs=0
-    retrans_segs=0
-    retrans_pct="0.00"
+    HEALTH_OUT_SEGS=0
+    HEALTH_RETRANS_SEGS=0
+    HEALTH_RETRANS_PCT="0.00"
     if [[ -r "$PROC_SNMP_FILE" ]]; then
-        read -r out_segs retrans_segs < <(awk '
+        read -r HEALTH_OUT_SEGS HEALTH_RETRANS_SEGS < <(awk '
             $1=="Tcp:" && !hdr {
                 for (i=2; i<=NF; i++) {
                     if ($i=="OutSegs") o_col=i
@@ -2036,153 +2029,211 @@ check_host_network_health() {
                 exit
             }
         ' "$PROC_SNMP_FILE")
-        if [[ "${out_segs:-0}" =~ ^[0-9]+$ ]] && (( out_segs > 0 )); then
-            retrans_pct=$(awk -v r="${retrans_segs:-0}" -v o="$out_segs" 'BEGIN { printf "%.2f", (r * 100.0) / o }')
+        if [[ "${HEALTH_OUT_SEGS:-0}" =~ ^[0-9]+$ ]] && (( HEALTH_OUT_SEGS > 0 )); then
+            HEALTH_RETRANS_PCT=$(awk -v r="${HEALTH_RETRANS_SEGS:-0}" -v o="$HEALTH_OUT_SEGS" 'BEGIN { printf "%.2f", (r * 100.0) / o }')
         fi
     fi
 
     # 读取内核网络参数
-    rmem_def=$(sysctl -n net.core.rmem_default 2>/dev/null || echo 0)
-    wmem_def=$(sysctl -n net.core.wmem_default 2>/dev/null || echo 0)
-    rmem_max=$(sysctl -n net.core.rmem_max 2>/dev/null || echo 0)
-    wmem_max=$(sysctl -n net.core.wmem_max 2>/dev/null || echo 0)
-    tcp_rmem=$(sysctl -n net.ipv4.tcp_rmem 2>/dev/null || echo "未知")
-    tcp_wmem=$(sysctl -n net.ipv4.tcp_wmem 2>/dev/null || echo "未知")
-    notsent_lowat=$(sysctl -n net.ipv4.tcp_notsent_lowat 2>/dev/null || echo 0)
-    slow_start=$(sysctl -n net.ipv4.tcp_slow_start_after_idle 2>/dev/null || echo "")
-    mtu_probing=$(sysctl -n net.ipv4.tcp_mtu_probing 2>/dev/null || echo "")
-    syn_ret=$(sysctl -n net.ipv4.tcp_syn_retries 2>/dev/null || echo "")
-    synack_ret=$(sysctl -n net.ipv4.tcp_synack_retries 2>/dev/null || echo "")
-    somaxconn=$(sysctl -n net.core.somaxconn 2>/dev/null || echo 0)
-    backlog=$(sysctl -n net.core.netdev_max_backlog 2>/dev/null || echo 0)
+    HEALTH_RMEM_DEF=$(sysctl -n net.core.rmem_default 2>/dev/null || echo 0)
+    HEALTH_WMEM_DEF=$(sysctl -n net.core.wmem_default 2>/dev/null || echo 0)
+    HEALTH_RMEM_MAX=$(sysctl -n net.core.rmem_max 2>/dev/null || echo 0)
+    HEALTH_WMEM_MAX=$(sysctl -n net.core.wmem_max 2>/dev/null || echo 0)
+    HEALTH_TCP_RMEM=$(sysctl -n net.ipv4.tcp_rmem 2>/dev/null || echo "未知")
+    HEALTH_TCP_WMEM=$(sysctl -n net.ipv4.tcp_wmem 2>/dev/null || echo "未知")
+    HEALTH_NOTSENT_LOWAT=$(sysctl -n net.ipv4.tcp_notsent_lowat 2>/dev/null || echo 0)
+    HEALTH_SLOW_START=$(sysctl -n net.ipv4.tcp_slow_start_after_idle 2>/dev/null || echo "")
+    HEALTH_MTU_PROBING=$(sysctl -n net.ipv4.tcp_mtu_probing 2>/dev/null || echo "")
+    HEALTH_SYN_RET=$(sysctl -n net.ipv4.tcp_syn_retries 2>/dev/null || echo "")
+    HEALTH_SYNACK_RET=$(sysctl -n net.ipv4.tcp_synack_retries 2>/dev/null || echo "")
+    HEALTH_SOMAXCONN=$(sysctl -n net.core.somaxconn 2>/dev/null || echo 0)
+    HEALTH_BACKLOG=$(sysctl -n net.core.netdev_max_backlog 2>/dev/null || echo 0)
 
     # 读取 nf_conntrack 状态
-    ct_cnt=""
-    ct_max=""
-    ct_hash=""
-    ct_pct=0
-    ct_estab=$(sysctl -n net.netfilter.nf_conntrack_tcp_timeout_established 2>/dev/null || echo "")
-    ct_tw=$(sysctl -n net.netfilter.nf_conntrack_tcp_timeout_time_wait 2>/dev/null || echo "")
+    HEALTH_CT_CNT=""
+    HEALTH_CT_MAX=""
+    HEALTH_CT_HASH=""
+    HEALTH_CT_PCT=0
+    HEALTH_CT_ESTAB=$(sysctl -n net.netfilter.nf_conntrack_tcp_timeout_established 2>/dev/null || echo "")
+    HEALTH_CT_TW=$(sysctl -n net.netfilter.nf_conntrack_tcp_timeout_time_wait 2>/dev/null || echo "")
     if [[ -r "$PROC_CONNTRACK_COUNT_FILE" && -r "$PROC_CONNTRACK_MAX_FILE" ]]; then
-        ct_cnt=$(cat "$PROC_CONNTRACK_COUNT_FILE" 2>/dev/null || echo 0)
-        ct_max=$(cat "$PROC_CONNTRACK_MAX_FILE" 2>/dev/null || echo 0)
-        ct_hash=$(cat "$SYS_CONNTRACK_HASHSIZE_FILE" 2>/dev/null || echo "未知")
-        if [[ "$ct_max" =~ ^[0-9]+$ ]] && (( ct_max > 0 )); then
-            ct_pct=$((ct_cnt * 100 / ct_max))
+        HEALTH_CT_CNT=$(cat "$PROC_CONNTRACK_COUNT_FILE" 2>/dev/null || echo 0)
+        HEALTH_CT_MAX=$(cat "$PROC_CONNTRACK_MAX_FILE" 2>/dev/null || echo 0)
+        HEALTH_CT_HASH=$(cat "$SYS_CONNTRACK_HASHSIZE_FILE" 2>/dev/null || echo "未知")
+        if [[ "$HEALTH_CT_MAX" =~ ^[0-9]+$ ]] && (( HEALTH_CT_MAX > 0 )); then
+            HEALTH_CT_PCT=$((HEALTH_CT_CNT * 100 / HEALTH_CT_MAX))
         fi
     fi
 
-    # 检查 dmesg 异常日志
-    dmesg_out=$(sudo dmesg 2>/dev/null || dmesg 2>/dev/null || true)
-    ct_full_cnt=$(printf '%s\n' "$dmesg_out" | grep -c 'nf_conntrack:.*table full' 2>/dev/null || true)
-    oom_cnt=$(printf '%s\n' "$dmesg_out" | grep -c 'Out of memory: Killed process' 2>/dev/null || true)
-    htb_evt_cnt=$(printf '%s\n' "$dmesg_out" | grep -c 'htb: too many events' 2>/dev/null || true)
+    # 动态计算推荐 conntrack 目标值（若当前已达默认上限但占用仍 >=70%，自动翻倍）
+    HEALTH_TARGET_CT_MAX="$HL_CONNTRACK_MAX"
+    HEALTH_TARGET_CT_HASH="$HL_CONNTRACK_HASHSIZE"
+    if [[ -n "$HEALTH_CT_MAX" && "$HEALTH_CT_MAX" =~ ^[0-9]+$ ]] && (( HEALTH_CT_MAX >= HL_CONNTRACK_MAX && HEALTH_CT_PCT >= 70 )); then
+        HEALTH_TARGET_CT_MAX=$((HEALTH_CT_MAX * 2))
+        HEALTH_TARGET_CT_HASH=$((HEALTH_TARGET_CT_MAX / 4))
+    fi
 
-    conflicts=$(find_sysctl_conf_conflicts)
+    # 检查 dmesg 异常日志
+    local dmesg_out
+    dmesg_out=$(sudo dmesg 2>/dev/null || dmesg 2>/dev/null || true)
+    HEALTH_CT_FULL_CNT=$(printf '%s\n' "$dmesg_out" | grep -c 'nf_conntrack:.*table full' 2>/dev/null || true)
+    HEALTH_OOM_CNT=$(printf '%s\n' "$dmesg_out" | grep -c 'Out of memory: Killed process' 2>/dev/null || true)
+    HEALTH_HTB_EVT_CNT=$(printf '%s\n' "$dmesg_out" | grep -c 'htb: too many events' 2>/dev/null || true)
+    HEALTH_CONFLICTS=$(find_sysctl_conf_conflicts)
+
+    HEALTH_ISSUES=()
+    HEALTH_RECS=()
+    HEALTH_CT_HISTORICAL=0
+    HEALTH_OOM_HISTORICAL=0
+
+    # 1. conntrack 检查（区分历史日志与当前仍需扩容的情况，避免已调大至 65536 后仍误报）
+    if [[ -n "$HEALTH_CT_MAX" && "$HEALTH_CT_MAX" =~ ^[0-9]+$ ]]; then
+        if (( HEALTH_CT_MAX < HL_CONNTRACK_MAX || HEALTH_CT_PCT >= 70 )); then
+            HEALTH_ISSUES+=("conntrack_low")
+            if [[ "${HEALTH_CT_FULL_CNT:-0}" -gt 0 ]]; then
+                HEALTH_RECS+=("[严重] 提高 netfilter 连接追踪上限（dmesg 已出现 ${HEALTH_CT_FULL_CNT} 次 nf_conntrack: table full 丢包！当前 ${HEALTH_CT_CNT}/${HEALTH_CT_MAX}，建议提升至 ${HEALTH_TARGET_CT_MAX} 并调大 hashsize=${HEALTH_TARGET_CT_HASH}）")
+            else
+                HEALTH_RECS+=("[重要] 提高 nf_conntrack_max 上限（当前 ${HEALTH_CT_CNT}/${HEALTH_CT_MAX}，占用 ${HEALTH_CT_PCT}%，多端口代理极易溢满丢包，建议提升至 ${HEALTH_TARGET_CT_MAX}）")
+            fi
+        elif [[ "${HEALTH_CT_FULL_CNT:-0}" -gt 0 ]]; then
+            HEALTH_CT_HISTORICAL=1
+        fi
+    fi
+
+    if [[ -n "$HEALTH_CT_ESTAB" && "$HEALTH_CT_ESTAB" =~ ^[0-9]+$ ]] && (( HEALTH_CT_ESTAB > 86400 )); then
+        HEALTH_ISSUES+=("conntrack_timeout")
+        HEALTH_RECS+=("[建议] 缩短 nf_conntrack_tcp_timeout_established（当前 ${HEALTH_CT_ESTAB}s≈$((HEALTH_CT_ESTAB/86400))天，建议降至 7200s 加速回收空闲连接）")
+    fi
+
+    # 2. 缓冲区过小 / 过大检查
+    local buf_oversize=0
+    if [[ "$HEALTH_RMEM_MAX" =~ ^[0-9]+$ && "$HEALTH_WMEM_MAX" =~ ^[0-9]+$ ]] && (( HEALTH_RMEM_MAX < 8388608 || HEALTH_WMEM_MAX < 8388608 )); then
+        HEALTH_ISSUES+=("buffer_small")
+        HEALTH_RECS+=("[重要] 优化 rmem_max / wmem_max 缓冲区（当前仅 $((HEALTH_RMEM_MAX/1024))KB/$((HEALTH_WMEM_MAX/1024))KB，会严重卡死高延迟 TCP 上传与 Hysteria2/QUIC 吞吐，按本机 ${HEALTH_MEM_MB}MB 内存建议调至 ${HL_BUF_MAX_MB}MB）")
+    fi
+
+    if [[ "$HEALTH_RMEM_DEF" =~ ^[0-9]+$ && "$HEALTH_WMEM_DEF" =~ ^[0-9]+$ ]] && (( HEALTH_MEM_MB > 0 && HEALTH_MEM_MB <= 1536 )) && (( HEALTH_RMEM_DEF >= 2097152 || HEALTH_WMEM_DEF >= 2097152 || HEALTH_RMEM_MAX > HL_BUF_MAX_BYTES * 2 )); then
+        buf_oversize=1
+        HEALTH_ISSUES+=("buffer_oversize")
+        HEALTH_RECS+=("[重要] 收敛过大的默认/最大缓冲区（本机内存 ${HEALTH_MEM_MB}MB，当前默认缓存 $((HEALTH_RMEM_DEF/1024))KB / 最大 $((HEALTH_RMEM_MAX/1048576))MB，高并发易引发 OOM 和发送队列积压，建议默认 256KB / 上限 ${HL_BUF_MAX_MB}MB）")
+    fi
+
+    if [[ "${HEALTH_OOM_CNT:-0}" -gt 0 ]]; then
+        if (( buf_oversize == 1 || (HEALTH_AVAIL_MB < 100 && HEALTH_SWAP_MB == 0) )); then
+            HEALTH_RECS+=("[严重] 检测到系统近期触发过 ${HEALTH_OOM_CNT} 次 OOM 杀进程，建议降低 rmem_default/wmem_default（<=256KB）并控制内存占用")
+        else
+            HEALTH_OOM_HISTORICAL=1
+        fi
+    fi
+
+    # 3. 拥塞控制与高重传检查
+    if [[ "$HEALTH_ALGO" != "bbr" ]]; then
+        HEALTH_ISSUES+=("algo_not_bbr")
+        HEALTH_RECS+=("[重要] 当前未启用 BBR 拥塞控制（当前为 ${HEALTH_ALGO}），建议启用 BBR + FQ")
+    fi
+
+    if awk -v p="$HEALTH_RETRANS_PCT" 'BEGIN { exit !(p >= 5.0) }'; then
+        if [[ "$DETECTED_BBR_MAJOR" == "2" || "$DETECTED_BBR_MAJOR" == "3" ]]; then
+            HEALTH_ISSUES+=("bbr_v23_high_retrans")
+            HEALTH_RECS+=("[重要] 当前 TCP 重传率高达 ${HEALTH_RETRANS_PCT}% 且正在运行 ${DETECTED_BBR_LABEL}（带丢包退避会压低下载），强烈建议运行菜单 15 切换原版 BBR v1 内核")
+        else
+            HEALTH_RECS+=("[提示] 当前 TCP 重传率高达 ${HEALTH_RETRANS_PCT}%（线路本身晚高峰拥塞/丢包较重），建议搭配菜单 17 高丢包参数或 Hysteria2 抗丢包协议")
+        fi
+    elif [[ "$DETECTED_BBR_MAJOR" == "2" || "$DETECTED_BBR_MAJOR" == "3" ]]; then
+        HEALTH_RECS+=("[提示] 当前运行 ${DETECTED_BBR_LABEL}；若面向国内晚高峰高丢包线路（如电信 163）发现下载慢、上传快，可用菜单 15 切换原版 BBR v1 对比")
+    fi
+
+    # 4. 握手重试 / 慢启动 / MTU / 低水位检查
+    if [[ "$HEALTH_SYN_RET" =~ ^[0-9]+$ && "$HEALTH_SYN_RET" -lt 4 ]] || [[ "$HEALTH_SYNACK_RET" =~ ^[0-9]+$ && "$HEALTH_SYNACK_RET" -lt 4 ]]; then
+        HEALTH_ISSUES+=("syn_retries_low")
+        HEALTH_RECS+=("[重要] 恢复 tcp_syn_retries / tcp_synack_retries 至 5（当前为 ${HEALTH_SYN_RET}/${HEALTH_SYNACK_RET}，高丢包下极易建连超时失败）")
+    fi
+
+    if [[ "$HEALTH_SLOW_START" == "1" ]]; then
+        HEALTH_ISSUES+=("slow_start_on")
+        HEALTH_RECS+=("[建议] 关闭 tcp_slow_start_after_idle (=0)，避免长连接短暂空闲后重新慢启动掉速")
+    fi
+
+    if [[ "$HEALTH_MTU_PROBING" == "0" ]]; then
+        HEALTH_ISSUES+=("mtu_probing_off")
+        HEALTH_RECS+=("[建议] 开启 tcp_mtu_probing (=1)，防止跨境链路 MTU 黑洞导致大包卡死")
+    fi
+
+    if [[ "$HEALTH_NOTSENT_LOWAT" =~ ^[0-9]+$ ]] && (( HEALTH_NOTSENT_LOWAT > 65536 )); then
+        HEALTH_ISSUES+=("notsent_lowat_high")
+        HEALTH_RECS+=("[建议] 将 tcp_notsent_lowat 设为 16384（当前为无限制/过大），可明显降低高丢包下的发送队列积压与卡顿")
+    fi
+
+    if [[ "$HEALTH_LIVE_QDISC" == "htb" ]]; then
+        HEALTH_RECS+=("[提示] 主网卡 ${HEALTH_MAIN_IFACE} 当前运行 HTB 队列（通常来自端口限速脚本），限速期间会替代原生 fq pacing，属正常现象")
+    elif [[ "$HEALTH_LIVE_QDISC" != "fq" && "$HEALTH_LIVE_QDISC" != "未知" ]]; then
+        HEALTH_ISSUES+=("qdisc_not_fq")
+        HEALTH_RECS+=("[建议] 主网卡 ${HEALTH_MAIN_IFACE} 当前队列为 ${HEALTH_LIVE_QDISC}，搭配 BBR 建议切换为 fq")
+    fi
+
+    if [[ -n "$HEALTH_CONFLICTS" ]]; then
+        HEALTH_ISSUES+=("sysctl_conflicts")
+        HEALTH_RECS+=("[重要] 检测到晚于 $SYSCTL_CONF 加载的配置（如 /etc/sysctl.d/99-ssr-tuning.conf 或 $ETC_SYSCTL_CONF）存在冲突网络参数，会覆盖本脚本调优")
+    fi
+}
+
+# 函数：全面检查当前主机网络状况并给出编号建议
+check_host_network_health() {
+    local rec_idx
+    collect_host_network_health
 
     print_separator
     echo -e "\033[1;35m🩺 主机网络健康体检报告\033[0m"
     print_separator
     echo -e "\033[1;36m[1] 内核 / BBR / 队列状态\033[0m"
-    echo -e "  运行内核：    \033[1;32m$cur_kernel\033[0m"
+    echo -e "  运行内核：    \033[1;32m$HEALTH_KERNEL\033[0m"
     echo -e "  BBR 版本：    \033[1;33m$DETECTED_BBR_LABEL\033[0m（$DETECTED_BBR_REASON）"
-    echo -e "  拥塞/队列：   \033[1;32m$cur_algo\033[0m / 默认 \033[1;32m$cur_qdisc\033[0m / 网卡(${main_iface:-无})实际 \033[1;32m$live_qdisc\033[0m"
-    echo -e "  内存/负载：   内存 \033[1;32m${mem_mb} MB\033[0m（可用 ${avail_mb} MB，Swap ${swap_mb} MB）| 负载 $load_avg"
+    echo -e "  拥塞/队列：   \033[1;32m$HEALTH_ALGO\033[0m / 默认 \033[1;32m$HEALTH_QDISC\033[0m / 网卡(${HEALTH_MAIN_IFACE:-无})实际 \033[1;32m$HEALTH_LIVE_QDISC\033[0m"
+    echo -e "  内存/负载：   内存 \033[1;32m${HEALTH_MEM_MB} MB\033[0m（可用 ${HEALTH_AVAIL_MB} MB，Swap ${HEALTH_SWAP_MB} MB）| 负载 $HEALTH_LOAD"
 
     echo -e "\033[1;36m[2] TCP 重传与连接追踪 (nf_conntrack)\033[0m"
-    echo -e "  TCP 重传率：  \033[1;33m${retrans_pct}%\033[0m（重传 ${retrans_segs} / 总发送 ${out_segs}）"
-    if [[ -n "$ct_max" ]]; then
-        echo -e "  conntrack：   \033[1;33m${ct_cnt} / ${ct_max}\033[0m（占用 ${ct_pct}%，hashsize=${ct_hash}，estab超时=${ct_estab:-未知}s，tw=${ct_tw:-未知}s）"
+    echo -e "  TCP 重传率：  \033[1;33m${HEALTH_RETRANS_PCT}%\033[0m（重传 ${HEALTH_RETRANS_SEGS} / 总发送 ${HEALTH_OUT_SEGS}）"
+    if [[ -n "$HEALTH_CT_MAX" ]]; then
+        echo -e "  conntrack：   \033[1;33m${HEALTH_CT_CNT} / ${HEALTH_CT_MAX}\033[0m（占用 ${HEALTH_CT_PCT}%，hashsize=${HEALTH_CT_HASH}，estab超时=${HEALTH_CT_ESTAB:-未知}s，tw=${HEALTH_CT_TW:-未知}s）"
     else
         echo -e "  conntrack：   未加载 nf_conntrack 模块（无状态防火墙/无 NAT）"
     fi
-    if [[ "${ct_full_cnt:-0}" -gt 0 || "${oom_cnt:-0}" -gt 0 || "${htb_evt_cnt:-0}" -gt 0 ]]; then
-        echo -e "  内核告警：    \033[31mconntrack溢满=${ct_full_cnt}次 | OOM杀进程=${oom_cnt}次 | HTB告警=${htb_evt_cnt}次\033[0m"
+    if [[ "${HEALTH_CT_FULL_CNT:-0}" -gt 0 || "${HEALTH_OOM_CNT:-0}" -gt 0 || "${HEALTH_HTB_EVT_CNT:-0}" -gt 0 ]]; then
+        local hist_note=""
+        if [[ "$HEALTH_CT_HISTORICAL" == "1" || "$HEALTH_OOM_HISTORICAL" == "1" ]]; then
+            hist_note="（历史记录，当前参数已修复至安全值）"
+        fi
+        if [[ "$HEALTH_CT_HISTORICAL" == "1" && ( "${HEALTH_OOM_CNT:-0}" -eq 0 || "$HEALTH_OOM_HISTORICAL" == "1" ) && "${HEALTH_HTB_EVT_CNT:-0}" -eq 0 ]]; then
+            echo -e "  内核日志：    \033[36m曾记录 conntrack溢满=${HEALTH_CT_FULL_CNT}次 | OOM=${HEALTH_OOM_CNT}次${hist_note}\033[0m"
+        else
+            echo -e "  内核告警：    \033[31mconntrack溢满=${HEALTH_CT_FULL_CNT}次 | OOM杀进程=${HEALTH_OOM_CNT}次 | HTB告警=${HEALTH_HTB_EVT_CNT}次\033[0m${hist_note}"
+        fi
     else
         echo -e "  内核告警：    \033[1;32m无 conntrack 溢满 / OOM 异常日志\033[0m"
     fi
 
     echo -e "\033[1;36m[3] Socket 缓冲区与高丢包相关参数\033[0m"
-    echo -e "  rmem_default/max：  $((rmem_def / 1024)) KB / $((rmem_max / 1024)) KB"
-    echo -e "  wmem_default/max：  $((wmem_def / 1024)) KB / $((wmem_max / 1024)) KB"
-    echo -e "  tcp_rmem：          $tcp_rmem"
-    echo -e "  tcp_wmem：          $tcp_wmem"
-    echo -e "  关键标志：          slow_start_after_idle=${slow_start:-?} | mtu_probing=${mtu_probing:-?} | notsent_lowat=${notsent_lowat:-?}"
-    echo -e "  握手与队列：        syn_retries=${syn_ret:-?} | synack_retries=${synack_ret:-?} | somaxconn=${somaxconn} | backlog=${backlog}"
-
-    # --- 逐项生成诊断建议 ---
-    if [[ "${ct_full_cnt:-0}" -gt 0 ]]; then
-        recs+=("[严重] 提高 netfilter 连接追踪上限（dmesg 已出现 ${ct_full_cnt} 次 nf_conntrack: table full 丢包！当前上限 ${ct_max:-?}，建议提升至 ${HL_CONNTRACK_MAX} 并调大 hashsize=${HL_CONNTRACK_HASHSIZE}）")
-    elif [[ -n "$ct_max" ]] && (( ct_pct >= 70 || ct_max < 32768 )); then
-        recs+=("[重要] 提高 nf_conntrack_max 上限（当前 ${ct_cnt}/${ct_max}，占用 ${ct_pct}%，多端口代理极易溢满丢包，建议提升至 ${HL_CONNTRACK_MAX}）")
-    fi
-
-    if [[ -n "$ct_estab" && "$ct_estab" =~ ^[0-9]+$ ]] && (( ct_estab > 86400 )); then
-        recs+=("[建议] 缩短 nf_conntrack_tcp_timeout_established（当前 ${ct_estab}s≈$((ct_estab/86400))天，建议降至 7200s 加速回收空闲连接）")
-    fi
-
-    if [[ "$rmem_max" =~ ^[0-9]+$ && "$wmem_max" =~ ^[0-9]+$ ]] && (( rmem_max < 8388608 || wmem_max < 8388608 )); then
-        recs+=("[重要] 优化 rmem_max / wmem_max 缓冲区（当前仅 $((rmem_max/1024))KB/$((wmem_max/1024))KB，会严重卡死高延迟 TCP 上传与 Hysteria2/QUIC 吞吐，按本机 ${mem_mb}MB 内存建议调至 ${HL_BUF_MAX_MB}MB）")
-    fi
-
-    if [[ "$rmem_def" =~ ^[0-9]+$ && "$wmem_def" =~ ^[0-9]+$ ]] && (( mem_mb > 0 && mem_mb <= 1536 )) && (( rmem_def >= 2097152 || wmem_def >= 2097152 || rmem_max > HL_BUF_MAX_BYTES * 2 )); then
-        recs+=("[重要] 收敛过大的默认/最大缓冲区（本机内存 ${mem_mb}MB，当前默认缓存 $((rmem_def/1024))KB / 最大 $((rmem_max/1048576))MB，高并发易引发 OOM 和发送队列积压，建议默认 256KB / 上限 ${HL_BUF_MAX_MB}MB）")
-    fi
-
-    if [[ "${oom_cnt:-0}" -gt 0 ]]; then
-        recs+=("[严重] 检测到系统近期触发过 ${oom_cnt} 次 OOM 杀进程，建议降低 rmem_default/wmem_default（<=256KB）并控制内存占用")
-    fi
-
-    if [[ "$cur_algo" != "bbr" ]]; then
-        recs+=("[重要] 当前未启用 BBR 拥塞控制（当前为 ${cur_algo}），建议启用 BBR + FQ")
-    fi
-
-    if awk -v p="$retrans_pct" 'BEGIN { exit !(p >= 5.0) }'; then
-        if [[ "$DETECTED_BBR_MAJOR" == "2" || "$DETECTED_BBR_MAJOR" == "3" ]]; then
-            recs+=("[重要] 当前 TCP 重传率高达 ${retrans_pct}% 且正在运行 ${DETECTED_BBR_LABEL}（带丢包退避会压低下载），强烈建议运行菜单 15 切换原版 BBR v1 内核")
-        else
-            recs+=("[提示] 当前 TCP 重传率高达 ${retrans_pct}%（线路本身晚高峰拥塞/丢包较重），建议运行菜单 17 应用高丢包参数，或搭配 Hysteria2 等抗丢包协议")
-        fi
-    elif [[ "$DETECTED_BBR_MAJOR" == "2" || "$DETECTED_BBR_MAJOR" == "3" ]]; then
-        recs+=("[提示] 当前运行 ${DETECTED_BBR_LABEL}；若面向国内晚高峰高丢包线路（如电信 163）发现下载慢、上传快，可用菜单 15 切换原版 BBR v1 对比")
-    fi
-
-    if [[ "$syn_ret" =~ ^[0-9]+$ && "$syn_ret" -lt 4 ]] || [[ "$synack_ret" =~ ^[0-9]+$ && "$synack_ret" -lt 4 ]]; then
-        recs+=("[重要] 恢复 tcp_syn_retries / tcp_synack_retries 至 5（当前为 ${syn_ret}/${synack_ret}，高丢包下极易建连超时失败）")
-    fi
-
-    if [[ "$slow_start" == "1" ]]; then
-        recs+=("[建议] 关闭 tcp_slow_start_after_idle (=0)，避免长连接短暂空闲后重新慢启动掉速")
-    fi
-
-    if [[ "$mtu_probing" == "0" ]]; then
-        recs+=("[建议] 开启 tcp_mtu_probing (=1)，防止跨境链路 MTU 黑洞导致大包卡死")
-    fi
-
-    if [[ "$notsent_lowat" =~ ^[0-9]+$ ]] && (( notsent_lowat > 65536 )); then
-        recs+=("[建议] 将 tcp_notsent_lowat 设为 16384（当前为无限制/过大），可明显降低高丢包下的发送队列积压与卡顿")
-    fi
-
-    if [[ "$live_qdisc" == "htb" ]]; then
-        recs+=("[提示] 主网卡 ${main_iface} 当前运行 HTB 队列（通常来自端口限速脚本），限速期间会替代原生 fq pacing，属正常现象")
-    elif [[ "$live_qdisc" != "fq" && "$live_qdisc" != "未知" ]]; then
-        recs+=("[建议] 主网卡 ${main_iface} 当前队列为 ${live_qdisc}，搭配 BBR 建议切换为 fq")
-    fi
-
-    if [[ -n "$conflicts" ]]; then
-        recs+=("[重要] 检测到晚于 $SYSCTL_CONF 加载的配置（如 /etc/sysctl.d/99-ssr-tuning.conf 或 $ETC_SYSCTL_CONF）存在冲突网络参数，会覆盖本脚本调优（可用菜单 17 自动备份并注释冲突项）")
-    fi
+    echo -e "  rmem_default/max：  $((HEALTH_RMEM_DEF / 1024)) KB / $((HEALTH_RMEM_MAX / 1024)) KB"
+    echo -e "  wmem_default/max：  $((HEALTH_WMEM_DEF / 1024)) KB / $((HEALTH_WMEM_MAX / 1024)) KB"
+    echo -e "  tcp_rmem：          $HEALTH_TCP_RMEM"
+    echo -e "  tcp_wmem：          $HEALTH_TCP_WMEM"
+    echo -e "  关键标志：          slow_start_after_idle=${HEALTH_SLOW_START:-?} | mtu_probing=${HEALTH_MTU_PROBING:-?} | notsent_lowat=${HEALTH_NOTSENT_LOWAT:-?}"
+    echo -e "  握手与队列：        syn_retries=${HEALTH_SYN_RET:-?} | synack_retries=${HEALTH_SYNACK_RET:-?} | somaxconn=${HEALTH_SOMAXCONN} | backlog=${HEALTH_BACKLOG}"
 
     print_separator
     echo -e "\033[1;33m📋 诊断建议（按优先级汇总）：\033[0m"
-    if [[ ${#recs[@]} -eq 0 ]]; then
+    if [[ ${#HEALTH_RECS[@]} -eq 0 ]]; then
         echo -e "\033[1;32m✔ 当前主机网络参数健康，未发现明显瓶颈！\033[0m"
     else
-        for rec_idx in "${!recs[@]}"; do
-            echo -e "\033[33m $((rec_idx+1)). ${recs[$rec_idx]}\033[0m"
+        for rec_idx in "${!HEALTH_RECS[@]}"; do
+            echo -e "\033[33m $((rec_idx+1)). ${HEALTH_RECS[$rec_idx]}\033[0m"
         done
         echo ""
-        echo -e "\033[36m👉 建议操作：可直接运行 \033[1;32m菜单 17（高丢包线路综合调优）\033[36m 一键优化上述网络参数；如需降级 BBR v1 请运行 \033[1;32m菜单 15\033[36m。\033[0m"
+        if [[ ${#HEALTH_ISSUES[@]} -gt 0 ]]; then
+            echo -e "\033[36m👉 建议操作：输入 \033[1;32m18\033[36m 可按以上诊断结果一键自动逐项修复；也可输入 \033[1;32m17\033[36m 应用全套高丢包调优，或 \033[1;32m15\033[36m 切换 BBR v1。\033[0m"
+        else
+            echo -e "\033[36m👉 说明：以上仅为提示项，当前网络参数已处于健康范围；如需进一步优化可运行菜单 15 或 17。\033[0m"
+        fi
     fi
     print_separator
 }
@@ -2351,6 +2402,150 @@ apply_high_loss_tuning() {
     fi
 }
 
+# ==============================================================================
+# 菜单 18：按体检诊断建议一键自动逐项修复
+# ==============================================================================
+
+# 函数：向 SYSCTL_CONF 幂等写入单个键值（先删除旧值再追加）
+upsert_sysctl_key() {
+    local key="$1"
+    local val="$2"
+    local escaped_key
+    escaped_key=$(printf '%s' "$key" | sed 's/\./\\./g')
+    sudo touch "$SYSCTL_CONF"
+    sudo sed -i -E "/^[[:space:]]*${escaped_key}[[:space:]]*=/d" "$SYSCTL_CONF"
+    echo "${key} = ${val}" | sudo tee -a "$SYSCTL_CONF" >/dev/null
+    sudo sysctl -w "${key}=${val}" >/dev/null 2>&1 || true
+}
+
+# 函数：根据体检发现的 HEALTH_ISSUES 逐项精准自动修复
+auto_fix_by_health_audit() {
+    local issue need_bbr1_prompt=0 fixed_count=0 need_conntrack_mod=0 iface answer
+
+    collect_host_network_health
+
+    if [[ ${#HEALTH_ISSUES[@]} -eq 0 ]]; then
+        echo -e "\033[1;32m✔ 当前主机体检未发现需要自动修复的网络参数问题，无需修改！\033[0m"
+        return 0
+    fi
+
+    print_separator
+    echo -e "\033[1;35m🔧 正在按体检建议自动逐项修复（共 ${#HEALTH_ISSUES[@]} 项）...\033[0m"
+    print_separator
+
+    # 先清理后续覆盖的冲突文件，避免修复后的参数被旧配置覆盖回来
+    for issue in "${HEALTH_ISSUES[@]}"; do
+        if [[ "$issue" == "sysctl_conflicts" ]]; then
+            echo -e "\033[36m→ [修复] 备份并注释晚于 $SYSCTL_CONF 加载的冲突网络配置...\033[0m"
+            comment_conflicting_etc_sysctl
+            fixed_count=$((fixed_count + 1))
+        fi
+    done
+
+    for issue in "${HEALTH_ISSUES[@]}"; do
+        case "$issue" in
+            sysctl_conflicts)
+                ;;
+            conntrack_low)
+                echo -e "\033[36m→ [修复] 提高 nf_conntrack 上限至 ${HEALTH_TARGET_CT_MAX}（hashsize=${HEALTH_TARGET_CT_HASH}）并缩短超时...\033[0m"
+                sudo modprobe nf_conntrack 2>/dev/null || true
+                upsert_sysctl_key "net.netfilter.nf_conntrack_max" "$HEALTH_TARGET_CT_MAX"
+                upsert_sysctl_key "net.netfilter.nf_conntrack_tcp_timeout_established" "7200"
+                upsert_sysctl_key "net.netfilter.nf_conntrack_tcp_timeout_time_wait" "30"
+                upsert_sysctl_key "net.netfilter.nf_conntrack_tcp_timeout_close_wait" "30"
+                upsert_sysctl_key "net.netfilter.nf_conntrack_tcp_timeout_fin_wait" "30"
+                upsert_sysctl_key "net.netfilter.nf_conntrack_udp_timeout" "30"
+                upsert_sysctl_key "net.netfilter.nf_conntrack_udp_timeout_stream" "120"
+                echo "options nf_conntrack hashsize=${HEALTH_TARGET_CT_HASH}" | sudo tee "$MODPROBE_CONNTRACK_CONF" >/dev/null
+                if [[ -w "$SYS_CONNTRACK_HASHSIZE_FILE" ]]; then
+                    echo "$HEALTH_TARGET_CT_HASH" | sudo tee "$SYS_CONNTRACK_HASHSIZE_FILE" >/dev/null 2>&1 || true
+                fi
+                need_conntrack_mod=1
+                fixed_count=$((fixed_count + 1))
+                ;;
+            conntrack_timeout)
+                echo -e "\033[36m→ [修复] 缩短 nf_conntrack_tcp_timeout_established 至 7200s...\033[0m"
+                upsert_sysctl_key "net.netfilter.nf_conntrack_tcp_timeout_established" "7200"
+                upsert_sysctl_key "net.netfilter.nf_conntrack_tcp_timeout_time_wait" "30"
+                need_conntrack_mod=1
+                fixed_count=$((fixed_count + 1))
+                ;;
+            buffer_small|buffer_oversize)
+                echo -e "\033[36m→ [修复] 按本机 ${HEALTH_MEM_MB}MB 内存安全调整 rmem/wmem（默认 256KB，上限 ${HL_BUF_MAX_MB}MB）...\033[0m"
+                upsert_sysctl_key "net.core.rmem_default" "$HL_RMEM_DEFAULT"
+                upsert_sysctl_key "net.core.wmem_default" "$HL_WMEM_DEFAULT"
+                upsert_sysctl_key "net.core.rmem_max" "$HL_BUF_MAX_BYTES"
+                upsert_sysctl_key "net.core.wmem_max" "$HL_BUF_MAX_BYTES"
+                upsert_sysctl_key "net.core.optmem_max" "$HL_OPTMEM_BYTES"
+                upsert_sysctl_key "net.ipv4.tcp_rmem" "$HL_TCP_RMEM"
+                upsert_sysctl_key "net.ipv4.tcp_wmem" "$HL_TCP_WMEM"
+                upsert_sysctl_key "net.ipv4.tcp_window_scaling" "1"
+                upsert_sysctl_key "net.ipv4.tcp_moderate_rcvbuf" "1"
+                fixed_count=$((fixed_count + 1))
+                ;;
+            algo_not_bbr|qdisc_not_fq)
+                echo -e "\033[36m→ [修复] 启用 BBR + FQ 并切换活动网卡队列...\033[0m"
+                sudo modprobe tcp_bbr 2>/dev/null || true
+                load_qdisc_module "fq" || true
+                upsert_sysctl_key "net.core.default_qdisc" "fq"
+                upsert_sysctl_key "net.ipv4.tcp_congestion_control" "bbr"
+                if ensure_iproute2_tools; then
+                    while IFS= read -r iface; do
+                        [[ -z "$iface" ]] && continue
+                        if interface_uses_htb_qdisc "$iface"; then
+                            echo -e "\033[33m  ⚠ 网卡 $iface 当前挂有 HTB 限速队列，已保留不覆盖\033[0m"
+                        else
+                            sudo tc qdisc replace dev "$iface" root fq 2>/dev/null || true
+                        fi
+                    done < <(get_default_route_interfaces)
+                fi
+                fixed_count=$((fixed_count + 1))
+                ;;
+            syn_retries_low)
+                echo -e "\033[36m→ [修复] 恢复 tcp_syn_retries / tcp_synack_retries 至 5（tcp_retries2=12）...\033[0m"
+                upsert_sysctl_key "net.ipv4.tcp_syn_retries" "5"
+                upsert_sysctl_key "net.ipv4.tcp_synack_retries" "5"
+                upsert_sysctl_key "net.ipv4.tcp_retries2" "12"
+                fixed_count=$((fixed_count + 1))
+                ;;
+            slow_start_on)
+                echo -e "\033[36m→ [修复] 关闭 tcp_slow_start_after_idle (=0)...\033[0m"
+                upsert_sysctl_key "net.ipv4.tcp_slow_start_after_idle" "0"
+                fixed_count=$((fixed_count + 1))
+                ;;
+            mtu_probing_off)
+                echo -e "\033[36m→ [修复] 开启 tcp_mtu_probing (=1)...\033[0m"
+                upsert_sysctl_key "net.ipv4.tcp_mtu_probing" "1"
+                fixed_count=$((fixed_count + 1))
+                ;;
+            notsent_lowat_high)
+                echo -e "\033[36m→ [修复] 设置 tcp_notsent_lowat = 16384 降低发送队列积压...\033[0m"
+                upsert_sysctl_key "net.ipv4.tcp_notsent_lowat" "16384"
+                fixed_count=$((fixed_count + 1))
+                ;;
+            bbr_v23_high_retrans)
+                need_bbr1_prompt=1
+                ;;
+        esac
+    done
+
+    if [[ "$fixed_count" -gt 0 ]]; then
+        persist_bbr_boot_modules "$need_conntrack_mod"
+        sudo sysctl -p "$SYSCTL_CONF" >/dev/null 2>&1 || true
+        sudo sysctl --system >/dev/null 2>&1 || true
+        echo -e "\033[1;32m✔ 已完成 ${fixed_count} 项自动修复并持久化到 $SYSCTL_CONF！正在复检网络状况...\033[0m"
+        check_host_network_health
+    fi
+
+    if [[ "$need_bbr1_prompt" == "1" ]]; then
+        echo -n -e "\033[33m检测到高重传且当前为 ${DETECTED_BBR_LABEL}，是否立即进入菜单 15 切换原版 BBR v1 内核（需重启）？(y/n): \033[0m"
+        read -r answer
+        if [[ "$answer" == "y" || "$answer" == "Y" ]]; then
+            install_or_switch_bbr1
+        fi
+    fi
+}
+
 # 美化输出的分隔线
 print_separator() {
     echo -e "\033[34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
@@ -2384,8 +2579,9 @@ echo -e "\033[33m14. 恢复 IPv6\033[0m"
 echo -e "\033[33m15. 🛡️  安装/切换 BBR v1（检测当前 v1/v2/v3，高丢包线路推荐）\033[0m"
 echo -e "\033[33m16. 🩺 检查当前主机网络状况（全面体检与优化建议）\033[0m"
 echo -e "\033[33m17. 🛠️  丢包高线路综合调优（自适应内存/rmem/conntrack/重传参数）\033[0m"
+echo -e "\033[33m18. 🔧 按体检建议一键自动修复（智能逐项修复上述诊断问题）\033[0m"
 print_separator
-echo -n -e "\033[36m请选择一个操作 (1-17) (｡･ω･｡): \033[0m"
+echo -n -e "\033[36m请选择一个操作 (1-18) (｡･ω･｡): \033[0m"
 read -r ACTION
 
 case "$ACTION" in
@@ -2508,7 +2704,11 @@ case "$ACTION" in
         echo -e "\033[1;32m🛠️ 您选择了丢包高线路综合调优方案！\033[0m"
         apply_high_loss_tuning
         ;;
+    18)
+        echo -e "\033[1;32m🔧 正在根据体检结果自动逐项修复...\033[0m"
+        auto_fix_by_health_audit
+        ;;
     *)
-        echo -e "\033[31m(￣▽￣)ゞ 无效的选项，请输入 1-17 之间的数字哦~\033[0m"
+        echo -e "\033[31m(￣▽￣)ゞ 无效的选项，请输入 1-18 之间的数字哦~\033[0m"
         ;;
 esac

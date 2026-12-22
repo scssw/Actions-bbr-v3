@@ -66,6 +66,7 @@ Alpine 与 CentOS 的支持请求分别跟踪于 [#32](https://github.com/byJoey
 15. 安装/切换 BBR v1（检测当前 v1/v2/v3，高丢包线路推荐）
 16. 检查当前主机网络状况（全面体检与优化建议）
 17. 丢包高线路综合调优（自适应内存/rmem/conntrack/重传参数）
+18. 按体检建议一键自动修复（智能逐项修复上述诊断问题）
 ```
 
 常用流程：
@@ -414,7 +415,17 @@ net.ipv4.tcp_ecn = 0
 - **按本机内存自动分档**：`<=512MB` 档上限 `16MB` / `conntrack 65536`；`1GB` 档上限 `32MB` / `conntrack 65536`；`>=2GB` 档上限 `64MB` / `conntrack 131072`。默认单连接缓冲保持 `256KB`，避免小内存高并发 OOM。
 - **高丢包抗退化参数**：设置 `tcp_notsent_lowat = 16384`（降低发送队列积压）、`tcp_slow_start_after_idle = 0`、`tcp_mtu_probing = 1`、`tcp_no_metrics_save = 1`、`tcp_ecn = 0`、`tcp_syn_retries = 5`、`tcp_synack_retries = 5`、`tcp_retries2 = 12`。
 - **连接追踪表加固**：扩容 `nf_conntrack_max` 与 `hashsize`（写入 `/etc/modprobe.d/99-joeyblog-conntrack.conf` 及 `/etc/modules-load.d/99-joeyblog-net.conf` 确保重启前加载），并缩短 `established`/`time_wait`/`udp` 过期时间。
-- **保护现有限速与清理冲突**：若主网卡正在使用 `htb` 流控队列则自动保留不覆盖；若 `/etc/sysctl.conf` 存在覆盖项，会提示自动备份并注释冲突行。所有写入项均可通过菜单 `11` 一键清空。
+- **保护现有限速与清理冲突**：若主网卡正在使用 `htb` 流控队列则自动保留不覆盖；若 `/etc/sysctl.conf` 或 `/etc/sysctl.d/` 中存在晚于 `99-joeyblog.conf` 加载的覆盖项，会提示自动备份并注释冲突行。所有写入项均可通过菜单 `11` 一键清空。
+
+## 按体检建议一键自动修复（菜单 18）
+
+运行脚本时会自动执行一次主机网络健康体检（也可随时通过菜单 `16` 复检）。如果存在可自动修复的诊断项（如 `conntrack` 上限不足、缓冲过小或过大、握手重试过低、冲突 `sysctl` 文件等），直接输入：
+
+```text
+18. 按体检建议一键自动修复（智能逐项修复上述诊断问题）
+```
+
+脚本会逐项精准修复检出的问题、写入持久化配置并立即复检输出最新健康报告；对于已调大上限但 `dmesg` 仍残留历史溢满日志的情况会自动识别为历史记录，不再重复误报。
 
 ## 安全缓解
 

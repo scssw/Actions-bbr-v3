@@ -547,6 +547,62 @@ test_high_loss_tuning_adapts_to_ram_and_clears() (
     [[ ! -f "$MODULES_NET_CONF" && ! -f "$MODPROBE_CONNTRACK_CONF" ]] || fail '清空优化未删除模块/conntrack 持久化文件'
 )
 
+test_historical_dmesg_no_false_positive_and_auto_fix_18() (
+    setup_fixture
+    printf 'MemTotal:         950000 kB\nMemAvailable:     440000 kB\nSwapTotal:             0 kB\n' > "$PROC_MEMINFO_FILE"
+    printf 'Tcp: RtoAlgorithm RtoMin RtoMax MaxConn ActiveOpens PassiveOpens AttemptFails EstabResets CurrEstab InSegs OutSegs RetransSegs\nTcp: 1 200 120000 -1 10 20 0 0 100 10000 10000 200\n' > "$PROC_SNMP_FILE"
+    echo 275 > "$PROC_CONNTRACK_COUNT_FILE"
+    echo 65536 > "$PROC_CONNTRACK_MAX_FILE"
+    echo 16384 > "$SYS_CONNTRACK_HASHSIZE_FILE"
+
+    local mock_syn=2
+    printf 'net.ipv4.tcp_syn_retries = 2\n' > "$SYSCTL_D_DIR/99-ssr-tuning.conf"
+    uname() { echo '6.12.38+deb13-amd64'; }
+    modinfo() { return 0; }
+    modprobe() { return 0; }
+    dmesg() { printf '[100.0] nf_conntrack: nf_conntrack: table full, dropping packet\n'; }
+    tc() { echo 'qdisc fq 0: dev eth0 root'; }
+    sysctl() {
+        case "$1" in
+            -w)
+                if [[ "$2" == net.ipv4.tcp_syn_retries=* ]]; then mock_syn="${2#*=}"; fi
+                return 0
+                ;;
+            -p|--system) return 0 ;;
+            -n)
+                case "$2" in
+                    net.ipv4.tcp_congestion_control) echo bbr ;;
+                    net.ipv4.tcp_available_congestion_control) echo 'reno cubic bbr' ;;
+                    net.core.default_qdisc) echo fq ;;
+                    net.core.rmem_default|net.core.wmem_default) echo 262144 ;;
+                    net.core.rmem_max|net.core.wmem_max) echo 33554432 ;;
+                    net.ipv4.tcp_rmem) echo '4096 262144 33554432' ;;
+                    net.ipv4.tcp_wmem) echo '4096 131072 33554432' ;;
+                    net.ipv4.tcp_notsent_lowat) echo 16384 ;;
+                    net.ipv4.tcp_slow_start_after_idle) echo 0 ;;
+                    net.ipv4.tcp_mtu_probing) echo 1 ;;
+                    net.ipv4.tcp_syn_retries|net.ipv4.tcp_synack_retries) echo "$mock_syn" ;;
+                    net.core.somaxconn) echo 32768 ;;
+                    net.core.netdev_max_backlog) echo 32768 ;;
+                    net.netfilter.nf_conntrack_tcp_timeout_established) echo 7200 ;;
+                    net.netfilter.nf_conntrack_tcp_timeout_time_wait) echo 30 ;;
+                esac
+                ;;
+        esac
+    }
+
+    # 1. conntrack 已为 65536 且占用 0% 时，历史 dmesg 溢满日志不应误报 [严重] 建议
+    check_host_network_health > "$CASE_DIR/hist.out"
+    ! grep -q '\[严重\].*连接追踪' "$CASE_DIR/hist.out" || fail '已扩容至 65536 后仍误报历史 dmesg 溢满'
+    grep -q 'tcp_syn_retries' "$CASE_DIR/hist.out" || fail '未检出待修复的 syn_retries=2'
+
+    # 2. 运行菜单 18 按体检建议精准自动修复，修复后复检应为健康状态
+    auto_fix_by_health_audit > "$CASE_DIR/autofix.out"
+    grep -qx 'net.ipv4.tcp_syn_retries = 5' "$SYSCTL_CONF" || fail '菜单 18 未修复 tcp_syn_retries'
+    grep -q '^# \[commented by Actions-bbr-v3\] net\.ipv4\.tcp_syn_retries' "$SYSCTL_D_DIR/99-ssr-tuning.conf" || fail '菜单 18 未注释冲突文件'
+    grep -q '当前主机网络参数健康' "$CASE_DIR/autofix.out" || fail '菜单 18 修复后复检未进入健康状态'
+)
+
 for test_name in \
     test_failed_install_preserves_old_kernel \
     test_missing_initramfs_and_grub_failure \
@@ -564,7 +620,8 @@ for test_name in \
     test_detect_bbr_version_variants \
     test_bbr1_switch_selects_stock_kernel_and_rolls_back \
     test_host_network_health_audit_recommendations \
-    test_high_loss_tuning_adapts_to_ram_and_clears; do
+    test_high_loss_tuning_adapts_to_ram_and_clears \
+    test_historical_dmesg_no_false_positive_and_auto_fix_18; do
     "$test_name"
     echo "通过：$test_name"
 done

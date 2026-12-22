@@ -18,11 +18,14 @@ setup_fixture() {
     IPV6_CONF="$CASE_DIR/99-joeyblog-ipv6.conf"
     IPV6_PROC_DIR="$CASE_DIR/proc-ipv6"
     IPV6_STATE_FILE="$CASE_DIR/state/ipv6-before-disable"
-    SYSCTL_CONF="$CASE_DIR/99-joeyblog.conf"
+    SYSCTL_CONF="$CASE_DIR/sysctl.d/99-joeyblog.conf"
+    SYSCTL_D_DIR="$CASE_DIR/sysctl.d"
     MODULES_CONF="$CASE_DIR/joeyblog-qdisc.conf"
     MODULES_NET_CONF="$CASE_DIR/99-joeyblog-net.conf"
     MODPROBE_CONNTRACK_CONF="$CASE_DIR/99-joeyblog-conntrack.conf"
     ETC_SYSCTL_CONF="$CASE_DIR/etc-sysctl.conf"
+    HOSTS_FILE="$CASE_DIR/etc-hosts"
+    mkdir -p "$SYSCTL_D_DIR"
     GRUB_DEFAULT_FILE="$CASE_DIR/etc-default-grub"
     GRUB_CFG_FILE=""
     PROC_MEMINFO_FILE="$CASE_DIR/meminfo"
@@ -485,6 +488,13 @@ test_high_loss_tuning_adapts_to_ram_and_clears() (
     echo 4096 > "$PROC_CONNTRACK_MAX_FILE"
     echo 4096 > "$SYS_CONNTRACK_HASHSIZE_FILE"
     printf 'net.core.rmem_max = 134217728\nnet.core.somaxconn = 65535fs.file-max = 512000\n' > "$ETC_SYSCTL_CONF"
+    printf 'net.ipv4.tcp_syn_retries = 2\nnet.ipv4.tcp_synack_retries = 2\n' > "$SYSCTL_D_DIR/99-ssr-tuning.conf"
+    printf '127.0.0.1 localhost\n' > "$HOSTS_FILE"
+    hostname() { echo 'sunworking.alice.ws'; }
+    ensure_hosts_hostname
+    grep -qx '127.0.1.1 sunworking.alice.ws sunworking' "$HOSTS_FILE" || fail '未自动补全 /etc/hosts 主机名映射'
+    ensure_hosts_hostname
+    [[ "$(grep -c 'sunworking.alice.ws' "$HOSTS_FILE")" == "1" ]] || fail 'ensure_hosts_hostname 不应重复追加'
 
     uname() { echo '6.1.0-31-amd64'; }
     modinfo() { return 0; }
@@ -525,6 +535,7 @@ test_high_loss_tuning_adapts_to_ram_and_clears() (
     grep -q 'nf_conntrack' "$MODULES_NET_CONF" || fail '未写入开机加载 nf_conntrack'
     ! grep -q 'tc-replace-called' "$COMMAND_LOG" || fail '网卡运行 HTB 限速队列时不应强行覆盖为 fq'
     grep -q '^# \[commented by Actions-bbr-v3\] net\.core\.rmem_max' "$ETC_SYSCTL_CONF" || fail '未注释 /etc/sysctl.conf 冲突行'
+    grep -q '^# \[commented by Actions-bbr-v3\] net\.ipv4\.tcp_syn_retries' "$SYSCTL_D_DIR/99-ssr-tuning.conf" || fail '未注释晚于 99-joeyblog.conf 的 sysctl.d 冲突文件'
 
     # 测试 2GB+ 档位
     get_high_loss_profile_params 4096

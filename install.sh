@@ -7,14 +7,13 @@ if ! command -v apt-get &> /dev/null; then
     exit 1
 fi
 
-# 在 root 环境且未安装 sudo 时提供兼容包装，避免命令直接失败
-if ! command -v sudo &> /dev/null; then
-    if [[ "$(id -u)" -eq 0 ]]; then
-        sudo() { "$@"; }
-    else
-        echo -e "\033[31m缺少依赖：sudo。请先安装 sudo 后重试。\033[0m"
-        exit 1
-    fi
+# 当前已是 root 时直接跳过 sudo 二进制，避免 VPS 因 /etc/hosts 缺少主机名刷屏
+# "sudo: unable to resolve host ...: Name or service not known"；非 root 且无 sudo 时才报错
+if [[ "$(id -u)" -eq 0 ]]; then
+    sudo() { "$@"; }
+elif ! command -v sudo &> /dev/null; then
+    echo -e "\033[31m缺少依赖：sudo。请先安装 sudo 后重试。\033[0m"
+    exit 1
 fi
 
 # 检查并安装必要的依赖
@@ -39,11 +38,13 @@ CURRENT_QDISC=$(sysctl net.core.default_qdisc | awk '{print $3}')
 
 # sysctl 配置文件路径
 SYSCTL_CONF="/etc/sysctl.d/99-joeyblog.conf"
+SYSCTL_D_DIR="/etc/sysctl.d"
 # 模块自动加载配置文件路径
 MODULES_CONF="/etc/modules-load.d/joeyblog-qdisc.conf"
 MODULES_NET_CONF="/etc/modules-load.d/99-joeyblog-net.conf"
 MODPROBE_CONNTRACK_CONF="/etc/modprobe.d/99-joeyblog-conntrack.conf"
 ETC_SYSCTL_CONF="/etc/sysctl.conf"
+HOSTS_FILE="/etc/hosts"
 GRUB_DEFAULT_FILE="/etc/default/grub"
 GRUB_CFG_FILE=""
 PROC_MEMINFO_FILE="/proc/meminfo"
@@ -313,47 +314,13 @@ clean_sysctl_conf() {
 # 函数：清理智能带宽优化配置
 clean_smart_tuning_conf() {
     sudo touch "$SYSCTL_CONF"
-    sudo sed -i '/net.core.rmem_default/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.core.wmem_default/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.core.rmem_max/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.core.wmem_max/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.core.optmem_max/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.core.netdev_max_backlog/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.core.somaxconn/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.ipv4.tcp_wmem/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.ipv4.tcp_rmem/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.ipv4.tcp_limit_output_bytes/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.ipv4.tcp_slow_start_after_idle/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.ipv4.tcp_notsent_lowat/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.ipv4.tcp_autocorking/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.ipv4.tcp_no_metrics_save/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.ipv4.tcp_mtu_probing/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.ipv4.tcp_fastopen/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.ipv4.tcp_window_scaling/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.ipv4.tcp_moderate_rcvbuf/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.ipv4.tcp_ecn/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.ipv4.tcp_sack/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.ipv4.tcp_dsack/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.ipv4.tcp_tw_reuse/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.ipv4.tcp_fin_timeout/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.ipv4.tcp_keepalive_time/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.ipv4.tcp_keepalive_intvl/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.ipv4.tcp_keepalive_probes/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.ipv4.tcp_syn_retries/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.ipv4.tcp_synack_retries/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.ipv4.tcp_retries2/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.ipv4.tcp_syncookies/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.ipv4.tcp_max_syn_backlog/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.ipv4.ip_local_port_range/d' "$SYSCTL_CONF"
-    sudo sed -i '/fs.file-max/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.netfilter.nf_conntrack_max/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.netfilter.nf_conntrack_tcp_timeout_established/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.netfilter.nf_conntrack_tcp_timeout_time_wait/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.netfilter.nf_conntrack_tcp_timeout_close_wait/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.netfilter.nf_conntrack_tcp_timeout_fin_wait/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.netfilter.nf_conntrack_udp_timeout/d' "$SYSCTL_CONF"
-    sudo sed -i '/^# High-loss line tuning by Actions-bbr-v3/d' "$SYSCTL_CONF"
-    sudo sed -i '/net.netfilter.nf_conntrack_udp_timeout_stream/d' "$SYSCTL_CONF"
+    sudo sed -i -E \
+        -e '/^# High-loss line tuning by Actions-bbr-v3/d' \
+        -e '/net\.core\.(rmem_default|wmem_default|rmem_max|wmem_max|optmem_max|netdev_max_backlog|somaxconn)/d' \
+        -e '/net\.ipv4\.(tcp_wmem|tcp_rmem|tcp_limit_output_bytes|tcp_slow_start_after_idle|tcp_notsent_lowat|tcp_autocorking|tcp_no_metrics_save|tcp_mtu_probing|tcp_fastopen|tcp_window_scaling|tcp_moderate_rcvbuf|tcp_ecn|tcp_sack|tcp_dsack|tcp_tw_reuse|tcp_fin_timeout|tcp_keepalive_time|tcp_keepalive_intvl|tcp_keepalive_probes|tcp_syn_retries|tcp_synack_retries|tcp_retries2|tcp_syncookies|tcp_max_syn_backlog|ip_local_port_range)/d' \
+        -e '/fs\.file-max/d' \
+        -e '/net\.netfilter\.nf_conntrack_(max|tcp_timeout_established|tcp_timeout_time_wait|tcp_timeout_close_wait|tcp_timeout_fin_wait|udp_timeout|udp_timeout_stream)/d' \
+        "$SYSCTL_CONF"
 }
 
 # 函数：清理亚太线路调优配置
@@ -1910,14 +1877,66 @@ install_or_switch_bbr1() {
     fi
 }
 
+# 函数：自动修复 /etc/hosts 缺少本机主机名映射，根治 sudo "unable to resolve host: Name or service not known"
+ensure_hosts_hostname() {
+    local host_name short_name
+    [[ -w "$HOSTS_FILE" ]] || return 0
+    host_name=$(hostname 2>/dev/null || cat /etc/hostname 2>/dev/null || true)
+    host_name="${host_name%%[[:space:]]*}"
+    [[ -n "$host_name" && "$host_name" != "localhost" ]] || return 0
+    short_name="${host_name%%.*}"
+
+    if ! awk -v h="$host_name" '
+        /^[[:space:]]*#/ || NF < 2 { next }
+        { for (i = 2; i <= NF; i++) if ($i == h) { found = 1; exit } }
+        END { exit !found }
+    ' "$HOSTS_FILE" 2>/dev/null; then
+        if [[ -n "$short_name" && "$short_name" != "$host_name" ]]; then
+            printf '127.0.1.1 %s %s\n' "$host_name" "$short_name" >> "$HOSTS_FILE" 2>/dev/null || true
+        else
+            printf '127.0.1.1 %s\n' "$host_name" >> "$HOSTS_FILE" 2>/dev/null || true
+        fi
+    fi
+}
+
 # ==============================================================================
 # 菜单 16：检查当前主机网络状况（全面体检并输出编号优化建议）
 # ==============================================================================
 
-# 函数：检测 /etc/sysctl.conf 是否包含会覆盖 sysctl.d 的冲突网络参数
+# 函数：列出加载顺序晚于 SYSCTL_CONF 的所有 sysctl 配置文件（按字典序晚于 99-joeyblog.conf 的文件 + /etc/sysctl.conf）
+list_later_sysctl_files() {
+    local self_base f base real_f real_etc=""
+    self_base="${SYSCTL_CONF##*/}"
+    if [[ -e "$ETC_SYSCTL_CONF" ]]; then
+        real_etc=$(readlink -f "$ETC_SYSCTL_CONF" 2>/dev/null || echo "$ETC_SYSCTL_CONF")
+    fi
+
+    if [[ -d "$SYSCTL_D_DIR" ]]; then
+        for f in "$SYSCTL_D_DIR"/*.conf; do
+            [[ -r "$f" ]] || continue
+            base="${f##*/}"
+            [[ "$base" == "$self_base" || "$base" == "${IPV6_CONF##*/}" ]] && continue
+            real_f=$(readlink -f "$f" 2>/dev/null || echo "$f")
+            [[ -n "$real_etc" && "$real_f" == "$real_etc" ]] && continue
+            if [[ "$(LC_ALL=C printf '%s\n%s\n' "$self_base" "$base" | LC_ALL=C sort | tail -n 1)" == "$base" ]]; then
+                printf '%s\n' "$f"
+            fi
+        done
+    fi
+
+    if [[ -r "$ETC_SYSCTL_CONF" ]]; then
+        printf '%s\n' "$ETC_SYSCTL_CONF"
+    fi
+}
+
+# 函数：检测晚于 SYSCTL_CONF 加载的文件是否包含会覆盖本脚本的冲突网络参数
 find_sysctl_conf_conflicts() {
-    [[ -r "$ETC_SYSCTL_CONF" ]] || return 0
-    grep -nE '^[[:space:]]*(net\.core\.(rmem|wmem|default_qdisc|somaxconn|netdev_max_backlog)|net\.ipv4\.(tcp_rmem|tcp_wmem|tcp_congestion_control|tcp_slow_start_after_idle|tcp_mtu_probing|tcp_syn_retries|tcp_synack_retries|tcp_notsent_lowat)|net\.netfilter\.nf_conntrack_)' "$ETC_SYSCTL_CONF" 2>/dev/null || true
+    local f
+    local pattern='^[[:space:]]*(net\.core\.(rmem|wmem|default_qdisc|somaxconn|netdev_max_backlog)|net\.ipv4\.(tcp_rmem|tcp_wmem|tcp_congestion_control|tcp_slow_start_after_idle|tcp_mtu_probing|tcp_syn_retries|tcp_synack_retries|tcp_retries2|tcp_notsent_lowat|tcp_ecn|tcp_no_metrics_save)|net\.netfilter\.nf_conntrack_)'
+    while IFS= read -r f; do
+        [[ -r "$f" ]] || continue
+        grep -HnE "$pattern" "$f" 2>/dev/null || true
+    done < <(list_later_sysctl_files)
 }
 
 # 函数：根据内存大小（MB）计算安全的缓冲区与 conntrack 档位参数
@@ -2151,7 +2170,7 @@ check_host_network_health() {
     fi
 
     if [[ -n "$conflicts" ]]; then
-        recs+=("[重要] 检测到 $ETC_SYSCTL_CONF 中存在网络参数，sysctl --system 会后加载并覆盖 $SYSCTL_CONF（可用菜单 17 自动备份并清理冲突项）")
+        recs+=("[重要] 检测到晚于 $SYSCTL_CONF 加载的配置（如 /etc/sysctl.d/99-ssr-tuning.conf 或 $ETC_SYSCTL_CONF）存在冲突网络参数，会覆盖本脚本调优（可用菜单 17 自动备份并注释冲突项）")
     fi
 
     print_separator
@@ -2172,18 +2191,29 @@ check_host_network_health() {
 # 菜单 17：丢包高线路综合调优方案（按内存安全自适应 rmem/conntrack/重传参数）
 # ==============================================================================
 
-# 函数：注释 /etc/sysctl.conf 中会覆盖本脚本的冲突网络项（先备份）
+# 函数：注释晚于 SYSCTL_CONF 加载的配置文件中的冲突网络项（先备份）
 comment_conflicting_etc_sysctl() {
-    local backup_dir=""
-    [[ -r "$ETC_SYSCTL_CONF" ]] || return 0
+    local backup_dir="" f base matched=0
+    local pattern='^[[:space:]]*(net\.core\.(rmem|wmem|default_qdisc|somaxconn|netdev_max_backlog)|net\.ipv4\.(tcp_rmem|tcp_wmem|tcp_congestion_control|tcp_slow_start_after_idle|tcp_mtu_probing|tcp_syn_retries|tcp_synack_retries|tcp_retries2|tcp_notsent_lowat|tcp_ecn|tcp_no_metrics_save)|net\.netfilter\.nf_conntrack_)'
+
     sudo mkdir -p "$BOOT_BACKUP_DIR" || return 1
     backup_dir=$(sudo mktemp -d "$BOOT_BACKUP_DIR/sysctl.XXXXXX") || return 1
-    sudo cp -p "$ETC_SYSCTL_CONF" "$backup_dir/sysctl.conf.bak" || return 1
 
-    # 先修复常见的缺失换行拼行，再注释冲突网络参数
-    sudo sed -i -E 's/(somaxconn[[:space:]]*=[[:space:]]*[0-9]+)(fs\.file-max)/\1\n\2/g' "$ETC_SYSCTL_CONF"
-    sudo sed -i -E 's/^([[:space:]]*(net\.core\.(rmem|wmem|default_qdisc|somaxconn|netdev_max_backlog)|net\.ipv4\.(tcp_rmem|tcp_wmem|tcp_congestion_control|tcp_slow_start_after_idle|tcp_mtu_probing|tcp_syn_retries|tcp_synack_retries|tcp_notsent_lowat)|net\.netfilter\.nf_conntrack_))/# [commented by Actions-bbr-v3] \1/' "$ETC_SYSCTL_CONF"
-    echo -e "\033[1;32m✔ 已备份 $ETC_SYSCTL_CONF 至 $backup_dir/sysctl.conf.bak 并注释冲突项\033[0m"
+    while IFS= read -r f; do
+        [[ -r "$f" ]] || continue
+        grep -qE "$pattern" "$f" 2>/dev/null || continue
+        base="${f##*/}"
+        sudo cp -p "$f" "$backup_dir/${base}.bak" || return 1
+        # 先修复常见的缺失换行拼行，再注释冲突网络参数
+        sudo sed -i -E 's/(somaxconn[[:space:]]*=[[:space:]]*[0-9]+)(fs\.file-max)/\1\n\2/g' "$f"
+        sudo sed -i -E 's/^([[:space:]]*(net\.core\.(rmem|wmem|default_qdisc|somaxconn|netdev_max_backlog)|net\.ipv4\.(tcp_rmem|tcp_wmem|tcp_congestion_control|tcp_slow_start_after_idle|tcp_mtu_probing|tcp_syn_retries|tcp_synack_retries|tcp_retries2|tcp_notsent_lowat|tcp_ecn|tcp_no_metrics_save)|net\.netfilter\.nf_conntrack_))/# [commented by Actions-bbr-v3] \1/' "$f"
+        echo -e "\033[1;32m✔ 已备份 $f 至 $backup_dir/${base}.bak 并注释冲突项\033[0m"
+        matched=1
+    done < <(list_later_sysctl_files)
+
+    if [[ "$matched" -eq 0 ]]; then
+        sudo rmdir "$backup_dir" 2>/dev/null || true
+    fi
 }
 
 # 函数：应用高丢包线路综合调优方案
@@ -2286,17 +2316,17 @@ apply_high_loss_tuning() {
         fi
     fi
 
-    # 5. 检查 /etc/sysctl.conf 是否会覆盖 sysctl.d 配置
+    # 5. 检查晚于 SYSCTL_CONF 加载的文件（/etc/sysctl.d/99-s* 等与 /etc/sysctl.conf）是否会覆盖配置
     conflicts=$(find_sysctl_conf_conflicts)
     if [[ -n "$conflicts" ]]; then
-        echo -e "\033[33m⚠ 检测到 $ETC_SYSCTL_CONF 中存在会覆盖 $SYSCTL_CONF 的旧网络参数：\033[0m"
-        printf '%s\n' "$conflicts" | head -n 8
-        echo -n -e "\033[36m是否自动备份 $ETC_SYSCTL_CONF 并注释上述冲突项（推荐 y）？(y/n，默认 y): \033[0m"
+        echo -e "\033[33m⚠ 检测到以下晚于 $SYSCTL_CONF 加载的配置存在冲突网络参数（会覆盖本脚本设置）：\033[0m"
+        printf '%s\n' "$conflicts" | head -n 12
+        echo -n -e "\033[36m是否自动备份并注释上述冲突项（推荐 y）？(y/n，默认 y): \033[0m"
         read -r answer
         if [[ -z "$answer" || "$answer" == "y" || "$answer" == "Y" ]]; then
             comment_conflicting_etc_sysctl
         else
-            echo -e "\033[33m已跳过清理 $ETC_SYSCTL_CONF，重启或 sysctl --system 后部分参数可能被旧配置覆盖。\033[0m"
+            echo -e "\033[33m已跳过清理冲突配置，重启或 sysctl --system 后部分参数可能被旧配置覆盖。\033[0m"
         fi
     fi
 
@@ -2329,16 +2359,12 @@ print_separator() {
 # --- 主要执行流程 ---
 
 clear
+ensure_hosts_hostname
 install_quick_command
 apply_security_mitigations
 print_separator
-echo -e "\033[1;35m(☆ω☆)✧*｡ 欢迎来到 BBR 管理脚本世界哒！ ✧*｡(☆ω☆)\033[0m"
-print_separator
-echo -e "\033[36m当前 TCP 拥塞控制算法：\033[0m\033[1;32m$CURRENT_ALGO\033[0m"
-echo -e "\033[36m当前队列管理算法：    \033[0m\033[1;32m$CURRENT_QDISC\033[0m"
-print_separator
-echo -e "\033[1;33m作者：Joey  |  博客：https://joeyblog.net  |  反馈群组：https://t.me/+ft-zI76oovgwNmRh\033[0m"
-print_separator
+echo -e "\033[1;35m(☆ω☆)✧*｡ BBR 管理与网络调优脚本 ✧*｡(☆ω☆)\033[0m"
+check_host_network_health
 
 echo -e "\033[1;33m╭( ･ㅂ･)و ✧ 你可以选择以下操作哦：\033[0m"
 echo -e "\033[33m 1. 🚀 安装或更新 BBR v3 (最新版)\033[0m"
